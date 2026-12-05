@@ -42,7 +42,7 @@
       <p v-if="loading" role="status" class="text-sm text-ink-gray-6">
         {{ __('Loading emails…') }}
       </p>
-      <p v-if="error" role="alert" class="text-sm text-ink-red-3">
+      <p v-if="error" role="alert" class="text-sm text-ink-red-2">
         {{ error }}
       </p>
       <p v-if="notice" role="status" class="text-sm text-ink-gray-7">
@@ -88,7 +88,7 @@
         <li
           v-for="item in visibleEmails"
           :key="item.name"
-          class="flex flex-col gap-2 rounded border border-outline-gray-2 p-3"
+          class="flex flex-col gap-2 rounded-4 border border-outline-gray-2 p-3"
         >
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span class="break-words font-medium text-ink-gray-9">{{
@@ -111,7 +111,7 @@
           >
             {{ __('Will cancel if this customer replies') }}
           </p>
-          <p v-if="item.last_error" class="text-sm text-ink-red-3">
+          <p v-if="item.last_error" class="text-sm text-ink-red-2">
             {{ item.last_error }}
           </p>
           <p v-if="item.status === 'Error'" class="text-sm text-ink-gray-7">

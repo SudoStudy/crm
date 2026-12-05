@@ -1,6 +1,6 @@
 <template>
   <form
-    class="flex flex-col gap-3 rounded border border-outline-gray-2 p-3"
+    class="flex flex-col gap-3 rounded-4 border border-outline-gray-2 p-3"
     @submit.prevent="emit('save')"
   >
     <div class="flex items-center justify-between gap-2">
@@ -25,7 +25,7 @@
       <select
         v-model="draft.sender"
         :disabled="busy"
-        class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+        class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
       >
         <option value="" disabled>
           {{ __('Choose your connected mailbox') }}
@@ -46,7 +46,7 @@
           (item) => item.email.toLowerCase() === draft.sender.toLowerCase(),
         )
       "
-      class="text-sm text-ink-red-3"
+      class="text-sm text-ink-red-2"
     >
       {{
         __(
@@ -63,7 +63,7 @@
       <input
         v-model="draft[field.key]"
         :disabled="busy"
-        class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+        class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
         :placeholder="__('Comma-separated email addresses')"
       />
     </label>
@@ -72,7 +72,7 @@
       <input
         v-model="draft.subject"
         :disabled="busy"
-        class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+        class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
       />
     </label>
     <label class="text-sm text-ink-gray-7">{{ __('Message') }}</label>
@@ -81,17 +81,15 @@
       :editable="!busy"
       :fixed-menu="true"
       :bubble-menu="false"
-      editor-class="prose-sm min-h-36 rounded border border-outline-gray-2 p-2"
+      editor-class="prose-sm min-h-36 rounded-4 border border-outline-gray-2 p-2"
       @change="draft.content = $event"
       @uploading="inlineUploading = $event"
     />
     <div class="flex flex-wrap items-center gap-2">
       <FileUploader
-        :upload-args="{
-          doctype: referenceDoctype,
-          docname: referenceName,
-          private: true,
-        }"
+        :doctype="referenceDoctype"
+        :docname="referenceName"
+        private
         :validate-file="beginAttachmentUpload"
         @success="addAttachment"
         @failure="attachmentFailed"
@@ -106,7 +104,7 @@
       <span
         v-for="file in draft.attachments"
         :key="file"
-        class="flex items-center gap-1 rounded bg-surface-gray-2 px-2 py-1 text-sm text-ink-gray-8"
+        class="flex items-center gap-1 rounded-4 bg-surface-gray-2 px-2 py-1 text-sm text-ink-gray-8"
       >
         {{ file }}
         <Button
@@ -120,7 +118,7 @@
         />
       </span>
     </div>
-    <p v-if="uploadError" role="alert" class="text-sm text-ink-red-3">
+    <p v-if="uploadError" role="alert" class="text-sm text-ink-red-2">
       {{ uploadError }}
     </p>
     <label class="flex items-center gap-2 text-sm text-ink-gray-7"

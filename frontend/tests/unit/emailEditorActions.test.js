@@ -16,7 +16,10 @@ vi.mock('@/components/editor/config', () => ({
 vi.mock('@/components/IconPicker.vue', () => ({
   default: { render: () => null },
 }))
-vi.mock('@/components/Controls/MultiSelectEmailInput.vue', () => ({
+vi.mock('@/components/Controls/EmailMultiSelect.vue', () => ({
+  default: { render: () => null },
+}))
+vi.mock('@/components/ScheduleSendButton.vue', () => ({
   default: { render: () => null },
 }))
 vi.mock('@/components/Modals/EmailTemplateSelectorModal.vue', () => ({
@@ -29,11 +32,11 @@ vi.mock('@/utils', () => ({
   validateEmail: () => true,
   submitShortcutLabel: 'Ctrl+Enter',
 }))
-vi.mock('frappe-ui/frappe', () => ({
+vi.mock('@framework/ui/telemetry', () => ({
   useTelemetry: () => ({ capture: vi.fn() }),
 }))
 vi.mock('frappe-ui', () => ({
-  call: vi.fn(),
+  call: vi.fn(async () => []),
   FormControl: { render: () => null },
   FileUploader: defineComponent({
     props: ['validateFile'],

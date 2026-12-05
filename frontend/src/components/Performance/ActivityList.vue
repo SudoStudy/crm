@@ -1,5 +1,5 @@
 <template>
-  <div class="overflow-hidden rounded-lg border border-outline-gray-1">
+  <div class="overflow-hidden rounded-6 border border-outline-gray-1">
     <div v-if="!days.length" class="p-6 text-center text-sm text-ink-gray-5">
       {{ __('No recorded activity in the last 7 days.') }}
     </div>
@@ -71,7 +71,7 @@
                   event.source_url,
                 )
               "
-              class="text-ink-blue-6 hover:underline"
+              class="text-ink-blue-5 hover:underline"
               >{{ event.source_doctype }} · {{ event.source_name }}</a
             ><span v-else
               >{{ event.source_doctype }} · {{ event.source_name }}</span
@@ -91,7 +91,7 @@
           <RouterLink
             v-if="recordRoute(event.parent_doctype, event.parent_name)"
             :to="recordRoute(event.parent_doctype, event.parent_name)"
-            class="inline-block text-ink-blue-6 hover:underline"
+            class="inline-block text-ink-blue-5 hover:underline"
             >{{ __('Open') }} {{ event.parent_doctype }} ·
             {{ event.parent_name }} →</RouterLink
           >

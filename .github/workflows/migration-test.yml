@@ -22,8 +22,9 @@ on:
     workflow_dispatch:
 
 concurrency:
-    group: migration-${{ github.event.number || github.ref }}
-    cancel-in-progress: true
+    # Prefixed so reusable calls from deploy-frappe-cloud.yml get distinct groups.
+    group: migration-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
     migrate:
@@ -45,6 +46,7 @@ jobs:
             BASE_BRANCH: ${{ github.base_ref || github.ref_name }}
             BASE_REPOSITORY: ${{ github.event.pull_request.base.repo.clone_url || format('{0}/{1}.git', github.server_url, github.repository) }}
             BENCH_PATH: /home/runner/frappe-bench
+            BENCH_USE_UV: "1"
 
         steps:
             - name: Checkout PR code
@@ -55,12 +57,13 @@ jobs:
             - name: Resolve frappe branch for base
               id: frappe
               run: |
-                  # SudoStudy main deploys on Frappe 16; upstream hotfix retains 15.
+                  # SudoStudy main deploys on the latest Frappe 16 release; upstream hotfix retains 15.
                   case "$BASE_BRANCH" in
-                      main-hotfix)      echo "branch=version-15" >> "$GITHUB_OUTPUT" ;;
-                      main|codex/*)     echo "branch=version-16" >> "$GITHUB_OUTPUT" ;;
-                      *)                echo "branch=develop"    >> "$GITHUB_OUTPUT" ;;
+                      main-hotfix)      BRANCH=version-15 ;;
+                      main|codex/*)     BRANCH=version-16 ;;
+                      *)                BRANCH=develop ;;
                   esac
+                  echo "branch=$(bash pr-crm/.github/helper/frappe_ref.sh "$BRANCH")" >> "$GITHUB_OUTPUT"
 
             - name: Setup Python
               uses: actions/setup-python@v6
@@ -72,11 +75,13 @@ jobs:
               with:
                   node-version: "24"
 
-            - name: Install system dependencies
-              run: |
-                  sudo apt update
-                  sudo apt install -y libcups2-dev redis-server mariadb-client libmariadb-dev
-                  npm install -g yarn
+            - name: Install system packages
+              uses: ./pr-crm/.github/actions/apt-install
+              with:
+                  packages: redis-server mariadb-client libmariadb-dev
+
+            - name: Install yarn
+              run: npm install -g yarn
 
             - name: Configure database
               run: |

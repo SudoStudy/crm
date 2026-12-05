@@ -54,6 +54,9 @@ require_type_annotated_api_methods = True
 doctype_js = {
 	"Quotation": "public/js/erpnext_quotation_prefill.js",
 	"Sales Order": "public/js/erpnext_sales_order_customer.js",
+	"CRM Lead": "public/js/domain_enrichment.js",
+	"CRM Organization": "public/js/domain_enrichment.js",
+	"CRM Deal": "public/js/domain_enrichment.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -93,14 +96,16 @@ website_route_rules = [
 # Setup wizard
 # setup_wizard_requires = "assets/crm/js/setup_wizard.js"
 # setup_wizard_stages = "crm.setup.setup_wizard.setup_wizard.get_setup_stages"
-setup_wizard_complete = "crm.demo.api.create_demo_data"
 # setup_wizard_test = "crm.setup.setup_wizard.test_setup_wizard.run_setup_wizard_test"
 
 # Installation
 # ------------
 
 before_install = "crm.install.before_install"
-after_install = "crm.install.after_install"
+after_install = [
+	"crm.install.after_install",
+	"frappe.search.sqlite_search.build_index_in_background",
+]
 
 # Uninstallation
 # ------------
@@ -142,6 +147,7 @@ permission_query_conditions = {
 	"CRM Lead": "crm.permissions.org_hierarchy.get_lead_permission_query_conditions",
 	"CRM Deal": "crm.permissions.org_hierarchy.get_deal_permission_query_conditions",
 	"CRM Notification": "crm.fcrm.doctype.crm_notification.crm_notification.get_permission_query_conditions",
+	"CRM Enrichment Run": "crm.domain_enrichment.doctype.crm_enrichment_run.crm_enrichment_run.get_permission_query_conditions",
 }
 
 has_permission = {
@@ -152,6 +158,7 @@ has_permission = {
 	"CRM Lead": "crm.permissions.org_hierarchy.has_lead_permission",
 	"CRM Deal": "crm.permissions.org_hierarchy.has_deal_permission",
 	"CRM Notification": "crm.fcrm.doctype.crm_notification.crm_notification.has_permission",
+	"CRM Enrichment Run": "crm.domain_enrichment.doctype.crm_enrichment_run.crm_enrichment_run.has_permission",
 }
 
 # Automation Engine
@@ -240,9 +247,17 @@ override_doctype_class = {
 	"Email Template": "crm.overrides.email_template.CustomEmailTemplate",
 }
 
-# Compose with other installed apps on v16; v15 has no controller mixin hook.
-extend_doctype_class = {"Email Queue": ["crm.emailing.dispatch.ManagedEmailQueue"]}
+# Mixins stack with other apps' overrides, e.g. Helpdesk's Assignment Rule
+extend_doctype_class = {
+	"Data Import": ["crm.overrides.data_import.DataImportListView"],
+	"Assignment Rule": ["crm.overrides.assignment_rule.CRMAssignmentRule"],
+	"Email Queue": ["crm.emailing.dispatch.ManagedEmailQueue"],
+}
+
+# Frappe v15 has no extend_doctype_class
 if int(frappe.__version__.split(".")[0]) < 16:
+	override_doctype_class["Data Import"] = "crm.overrides.data_import.DataImportV15"
+	override_doctype_class["Assignment Rule"] = "crm.overrides.assignment_rule.CRMAssignmentRuleV15"
 	override_doctype_class["Email Queue"] = "crm.emailing.dispatch.ManagedEmailQueue"
 
 # Document Events
@@ -272,6 +287,7 @@ doc_events = {
 			"crm.emailing.dispatch.on_communication",
 		],
 		"on_update": ["crm.utils.on_communication_update"],
+		"on_change": ["crm.api.email.stamp_send_time"],
 	},
 	"Comment": {
 		"after_insert": ["crm.utils.on_comment_insert"],
@@ -330,6 +346,8 @@ doc_events = {
 	},
 	"User": {
 		"before_validate": ["crm.api.live_demo.validate_user"],
+		"validate": ["crm.api.availability.validate_user"],
+		"on_update": ["crm.api.availability.on_user_update"],
 		"validate_reset_password": ["crm.api.live_demo.validate_reset_password"],
 	},
 }
@@ -427,12 +445,17 @@ after_request = ["crm.api.personal_settings.no_store_personal_settings"]
 # "crm.auth.validate"
 # ]
 
+on_session_creation = ["crm.api.onboarding.complete_setup_for_fc_site"]
+
 after_migrate = [
 	"crm.fcrm.doctype.fcrm_settings.fcrm_settings.after_migrate",
 	"crm.api.whatsapp.add_roles",
 	"crm.install.add_default_scripts",
 	"crm.install.add_web_form_custom_fields",
+	"crm.domain_enrichment.install.seed_default_rules_and_mappings",
 ]
+
+sqlite_search = ["crm.search_sqlite.CRMSearch"]
 
 standard_dropdown_items = [
 	{

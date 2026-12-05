@@ -19,7 +19,7 @@
           ><select
             v-model="month"
             aria-label="Target month"
-            class="w-full rounded border border-outline-gray-2 bg-surface-base px-3 py-2"
+            class="w-full rounded-4 border border-outline-gray-2 bg-surface-base px-3 py-2"
             :disabled="saving"
           >
             <option v-for="option in months" :key="option" :value="option">
@@ -36,7 +36,7 @@
             min="0"
             step="0.01"
             required
-            class="w-full rounded border border-outline-gray-2 bg-surface-base px-3 py-2"
+            class="w-full rounded-4 border border-outline-gray-2 bg-surface-base px-3 py-2"
             :disabled="saving"
         /></label>
         <label class="flex items-center gap-2 text-sm text-ink-gray-9"
@@ -61,7 +61,7 @@
           {{ periodLabel(month) }}.
           {{ __('Existing historical monthly targets are retained.') }}
         </p>
-        <p v-if="error" role="alert" class="text-sm text-ink-red-6">
+        <p v-if="error" role="alert" class="text-sm text-ink-red-5">
           {{ error }}
         </p>
       </form>

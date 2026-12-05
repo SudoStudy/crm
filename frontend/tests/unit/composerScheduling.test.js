@@ -38,17 +38,20 @@ vi.mock('@vueuse/core', () => ({
     watch(value, (v) => api.storage.set(key, v), { deep: true, flush: 'sync' })
     return value
   },
+  useWindowSize: () => ({ height: ref(800) }),
 }))
 vi.mock('frappe-ui', () => ({
   call: api.call,
   createResource: () => ({ data: null }),
   toast: { promise: vi.fn(), success: api.toastSuccess },
 }))
-vi.mock('frappe-ui/frappe', () => ({
-  useOnboarding: () => ({ updateOnboardingStep: vi.fn() }),
+vi.mock('@framework/ui/telemetry', () => ({
   useTelemetry: () => ({ capture: vi.fn() }),
 }))
-vi.mock('@/utils', () => ({ isContentEmpty: (v) => !v || v === '<p></p>' }))
+vi.mock('@/utils', () => ({
+  isContentEmpty: (v) => !v || v === '<p></p>',
+  htmlToText: (v) => v.replace(/<[^>]*>/g, ''),
+}))
 vi.mock('@/stores/users', () => ({
   usersStore: () => ({
     getUser: () => ({ email: 'rep@example.com', time_zone: 'UTC' }),

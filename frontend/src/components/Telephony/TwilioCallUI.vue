@@ -2,7 +2,7 @@
   <div v-show="showCallPopup" v-bind="$attrs">
     <div
       ref="callPopup"
-      class="fixed z-20 flex max-h-[calc(100vh-2rem)] w-60 cursor-move select-none flex-col overflow-y-auto rounded-lg bg-surface-gray-10 p-4 text-ink-gray-2 shadow-2xl"
+      class="fixed z-20 flex max-h-[calc(100vh-2rem)] w-60 cursor-move select-none flex-col overflow-y-auto rounded-6 bg-surface-gray-10 p-4 text-ink-gray-2 shadow-2xl"
       :style="popupStyle"
     >
       <div class="flex flex-row-reverse items-center gap-1">
@@ -43,7 +43,7 @@
         </div>
         <div v-if="onCall" class="flex gap-2">
           <Button
-            :icon="muted ? 'mic-off' : 'mic'"
+            :icon="muted ? 'lucide-mic-off' : 'lucide-mic'"
             class="rounded-full"
             @click="toggleMute"
           />
@@ -75,7 +75,7 @@
             variant="solid"
             theme="red"
             :label="__('Cancel')"
-            class="rounded-lg text-ink-base"
+            class="rounded-6 text-ink-base"
             :disabled="callStatus == 'initiating'"
             @click="cancelCall"
           >
@@ -110,7 +110,7 @@
           <div
             v-if="keypadError"
             role="alert"
-            class="mt-2 text-sm text-ink-red-2"
+            class="mt-2 text-sm text-ink-red-1"
           >
             {{ keypadError }}
           </div>
@@ -124,7 +124,7 @@
             variant="solid"
             theme="green"
             :label="__('Accept')"
-            class="rounded-lg text-ink-base"
+            class="rounded-6 text-ink-base"
             :iconLeft="PhoneIcon"
             @click="acceptIncomingCall"
           />
@@ -133,7 +133,7 @@
             variant="solid"
             theme="red"
             :label="__('Reject')"
-            class="rounded-lg text-ink-base"
+            class="rounded-6 text-ink-base"
             @click="rejectIncomingCall"
           >
             <template #prefix>
@@ -146,7 +146,7 @@
   </div>
   <div
     v-show="showSmallCallWindow"
-    class="ml-2 flex cursor-pointer select-none items-center justify-between gap-3 rounded-lg bg-surface-gray-10 px-2 py-[7px] text-base text-ink-gray-2"
+    class="ml-2 flex cursor-pointer select-none items-center justify-between gap-3 rounded-6 bg-surface-gray-10 px-2 py-[7px] text-base text-ink-gray-2"
     v-bind="$attrs"
     @click="toggleCallWindow"
   >
@@ -216,12 +216,11 @@ import CountUpTimer from '@/components/CountUpTimer.vue'
 import { useDoctypeModal } from '@/composables/doctypeModal'
 import { Device } from '@twilio/voice-sdk'
 import { useDraggable, useWindowSize, useElementSize } from '@vueuse/core'
-import { useTelemetry, useOnboarding } from 'frappe-ui/frappe'
+import { useTelemetry } from '@framework/ui/telemetry'
 import { Avatar, call, createResource } from 'frappe-ui'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 
 const { capture } = useTelemetry()
-const { updateOnboardingStep } = useOnboarding('frappecrm')
 
 let device = ''
 let log = ref('Connecting...')
@@ -345,7 +344,6 @@ async function updateNote(_note, isInsert = false) {
       call_sid: _call.parameters.CallSid,
       note: _note,
     })
-    updateOnboardingStep('create_first_note')
     capture('note_created')
   } else {
     capture('note_updated')

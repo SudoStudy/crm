@@ -20,7 +20,7 @@
             step="0.01"
             required
             :disabled="saving"
-            class="w-full rounded border border-outline-gray-2 bg-surface-base px-3 py-2"
+            class="w-full rounded-4 border border-outline-gray-2 bg-surface-base px-3 py-2"
         /></label>
         <label class="block space-y-2 text-sm"
           ><span>{{ __('Probability (%)') }}</span
@@ -33,7 +33,7 @@
             step="0.1"
             required
             :disabled="saving"
-            class="w-full rounded border border-outline-gray-2 bg-surface-base px-3 py-2"
+            class="w-full rounded-4 border border-outline-gray-2 bg-surface-base px-3 py-2"
         /></label>
         <label class="block space-y-2 text-sm"
           ><span>{{ __('Expected closing month') }}</span
@@ -43,7 +43,7 @@
             type="month"
             required
             :disabled="saving"
-            class="w-full rounded border border-outline-gray-2 bg-surface-base px-3 py-2"
+            class="w-full rounded-4 border border-outline-gray-2 bg-surface-base px-3 py-2"
         /></label>
         <p class="text-xs text-ink-gray-5">
           {{
@@ -52,7 +52,7 @@
             )
           }}
         </p>
-        <p v-if="error" role="alert" class="text-sm text-ink-red-6">
+        <p v-if="error" role="alert" class="text-sm text-ink-red-5">
           {{ error }}
         </p>
       </form>

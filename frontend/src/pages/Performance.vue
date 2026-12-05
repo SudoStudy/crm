@@ -72,13 +72,13 @@
             <div
               role="group"
               :aria-label="__('Reporting period')"
-              class="flex gap-1 rounded-md bg-surface-gray-1 p-1"
+              class="flex gap-1 rounded-5 bg-surface-gray-1 p-1"
             >
               <button
                 v-for="period in ['month', 'quarter']"
                 :key="period"
                 :aria-pressed="filters.period === period"
-                class="rounded px-3 py-1 text-sm"
+                class="rounded-4 px-3 py-1 text-sm"
                 :class="
                   filters.period === period
                     ? 'bg-surface-base shadow-sm text-ink-gray-9'
@@ -123,14 +123,14 @@
         <div
           v-if="summaryLoading"
           role="status"
-          class="rounded-lg border border-outline-gray-1 p-8 text-center text-sm text-ink-gray-5"
+          class="rounded-6 border border-outline-gray-1 p-8 text-center text-sm text-ink-gray-5"
         >
           {{ __('Loading target progress…') }}
         </div>
         <div
           v-else-if="summaryError"
           role="alert"
-          class="space-y-3 rounded-lg border border-outline-gray-1 p-6 text-sm"
+          class="space-y-3 rounded-6 border border-outline-gray-1 p-6 text-sm"
         >
           <p>{{ summaryError }}</p>
           <CRMButton @click="loadSummary()">{{
@@ -141,7 +141,7 @@
           <div
             v-if="summary.warnings?.length"
             role="status"
-            class="mb-4 rounded-lg border border-outline-gray-2 bg-surface-gray-1 p-3 text-sm text-ink-gray-7"
+            class="mb-4 rounded-6 border border-outline-gray-2 bg-surface-gray-1 p-3 text-sm text-ink-gray-7"
           >
             <p v-for="warning in summary.warnings" :key="warning">
               {{ warning }}
@@ -149,7 +149,7 @@
           </div>
           <section
             aria-label="Target progress"
-            class="overflow-hidden rounded-lg border border-outline-gray-1"
+            class="overflow-hidden rounded-6 border border-outline-gray-1"
           >
             <div class="grid grid-cols-2 gap-y-5 py-5 md:grid-cols-4">
               <div class="border-r border-outline-gray-1 px-4 sm:px-6">
@@ -272,7 +272,7 @@
           <section
             v-if="summary.calling_costs"
             aria-label="Platform calling costs"
-            class="mt-4 rounded-lg border border-outline-gray-1 p-4"
+            class="mt-4 rounded-6 border border-outline-gray-1 p-4"
           >
             <div class="flex flex-wrap items-center gap-x-8 gap-y-3">
               <div>
@@ -319,9 +319,7 @@
                 >
               </h2>
             </div>
-            <div
-              class="overflow-x-auto rounded-lg border border-outline-gray-1"
-            >
+            <div class="overflow-x-auto rounded-6 border border-outline-gray-1">
               <table class="w-full whitespace-nowrap text-left text-sm">
                 <thead
                   class="bg-surface-gray-1 text-xs font-normal text-ink-gray-5"
@@ -349,13 +347,13 @@
                     <td>
                       <RouterLink
                         :to="{ name: 'Deal', params: { dealId: deal.name } }"
-                        class="text-ink-blue-6 hover:underline"
+                        class="text-ink-blue-5 hover:underline"
                         >{{ deal.title || deal.name }}</RouterLink
                       >
                     </td>
                     <td>
                       <span
-                        class="rounded bg-surface-gray-1 px-2 py-1 text-xs"
+                        class="rounded-4 bg-surface-gray-1 px-2 py-1 text-xs"
                         >{{
                           deal.status ||
                           (deal.kind === 'won' ? __('Won') : __('Open'))
@@ -486,14 +484,14 @@
           <div
             v-if="activityLoading"
             role="status"
-            class="rounded-lg border border-outline-gray-1 p-8 text-center text-sm text-ink-gray-5"
+            class="rounded-6 border border-outline-gray-1 p-8 text-center text-sm text-ink-gray-5"
           >
             {{ __('Loading daily activity…') }}
           </div>
           <div
             v-else-if="activityError"
             role="alert"
-            class="space-y-3 rounded-lg border border-outline-gray-1 p-6 text-sm"
+            class="space-y-3 rounded-6 border border-outline-gray-1 p-6 text-sm"
           >
             <p>{{ activityError }}</p>
             <CRMButton @click="loadActivity()">{{
@@ -504,7 +502,7 @@
             ><div
               v-if="activity.warnings?.length"
               role="status"
-              class="mb-3 rounded-lg border border-outline-gray-2 bg-surface-gray-1 p-3 text-sm text-ink-gray-7"
+              class="mb-3 rounded-6 border border-outline-gray-2 bg-surface-gray-1 p-3 text-sm text-ink-gray-7"
             >
               <p v-for="warning in activity.warnings" :key="warning">
                 {{ warning }}
@@ -667,7 +665,7 @@ function forecastSaved() {
 <style scoped>
 .performance select,
 .performance input {
-  @apply min-h-8 rounded-md border border-outline-gray-2 bg-surface-base px-3 py-1.5 text-sm text-ink-gray-9;
+  @apply min-h-8 rounded-5 border border-outline-gray-2 bg-surface-base px-3 py-1.5 text-sm text-ink-gray-9;
 }
 .performance th,
 .performance td {

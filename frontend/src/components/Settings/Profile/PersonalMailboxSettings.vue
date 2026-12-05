@@ -23,7 +23,7 @@
         <label class="flex flex-col gap-2 text-base-medium">
           {{ __('Your email address') }}
           <input
-            class="form-input rounded border border-outline-gray-2 bg-surface-gray-1"
+            class="form-input rounded-4 border border-outline-gray-2 bg-surface-gray-1"
             :value="mailbox.email_id"
             readonly
             type="email"
@@ -41,7 +41,7 @@
             {{ __('Google app password') }}
             <input
               v-model="password"
-              class="form-input rounded border border-outline-gray-2"
+              class="form-input rounded-4 border border-outline-gray-2"
               type="password"
               autocomplete="new-password"
               required
@@ -89,7 +89,7 @@
           }}
         </p>
       </form>
-      <p v-if="error" role="alert" class="mt-4 text-ink-red-4">{{ error }}</p>
+      <p v-if="error" role="alert" class="mt-4 text-ink-red-3">{{ error }}</p>
       <p v-if="success" role="status" class="mt-4">
         {{ __('Your mailbox is connected and available for sending emails.') }}
       </p>

@@ -14,9 +14,8 @@ vi.mock('@twilio/voice-sdk', () => ({
 vi.mock('@/composables/doctypeModal', () => ({
   useDoctypeModal: () => ({ showModal() {} }),
 }))
-vi.mock('frappe-ui/frappe', () => ({
+vi.mock('@framework/ui/telemetry', () => ({
   useTelemetry: () => ({ capture() {} }),
-  useOnboarding: () => ({ updateOnboardingStep() {} }),
 }))
 vi.mock('frappe-ui', () => ({
   Avatar: { render: () => null },

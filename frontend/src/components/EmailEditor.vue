@@ -28,11 +28,12 @@
           :class="from.length ? '' : 'border-t pt-2.5'"
         >
           <span class="text-xs text-ink-gray-4 mr-2">{{ __('TO') }}:</span>
-          <MultiSelectEmailInput
+          <EmailMultiSelect
             v-model="toEmails"
             class="flex-1"
             variant="ghost"
             :validate="validateEmail"
+            :fetchContacts="true"
             :error-message="
               (value) => __('{0} is an invalid email address', [value])
             "
@@ -62,7 +63,7 @@
         </div>
         <div v-if="cc" class="mx-4 flex items-center gap-2">
           <span class="text-xs text-ink-gray-4">{{ __('CC') }}:</span>
-          <MultiSelectEmailInput
+          <EmailMultiSelect
             ref="ccInput"
             v-model="ccEmails"
             class="flex-1"
@@ -76,7 +77,7 @@
         </div>
         <div v-if="bcc" class="mx-4 flex items-center gap-2">
           <span class="text-xs text-ink-gray-4">{{ __('BCC') }}:</span>
-          <MultiSelectEmailInput
+          <EmailMultiSelect
             ref="bccInput"
             v-model="bccEmails"
             class="flex-1"
@@ -97,13 +98,32 @@
         </div>
       </div>
       <EditorContent
+        data-resizable-editor
         :class="[
           'prose-sm max-w-none [&_p.reply-to-content]:hidden',
-          editable && 'mx-4 max-h-[35vh] overflow-y-auto border-t py-3',
+          editable && 'mx-4 overflow-y-auto border-t py-3',
+          editable && !height && 'max-h-[35vh]',
         ]"
+        :style="editable && height ? { height: `${height}px` } : null"
       />
       <EditorTableMenu />
       <div v-if="editable" class="flex flex-col gap-2">
+        <div
+          v-if="unsubscribedEmails.length"
+          role="status"
+          class="mx-4 flex items-center gap-2 rounded-6 bg-surface-gray-2 px-3 py-2 text-sm text-ink-gray-7"
+        >
+          <span
+            class="lucide-info size-4 shrink-0 text-ink-amber-5"
+            aria-hidden="true"
+          />
+          {{
+            __(
+              "{0} unsubscribed from emails for this record, so they won't receive this email.",
+              [unsubscribedEmails.join(', ')],
+            )
+          }}
+        </div>
         <div class="flex flex-wrap gap-2 px-4">
           <AttachmentItem
             v-for="a in attachments"
@@ -129,11 +149,9 @@
             />
             <FileUploader
               :validate-file="beginAttachmentUpload"
-              :upload-args="{
-                doctype: doctype,
-                docname: modelValue.name,
-                private: true,
-              }"
+              :doctype="doctype"
+              :docname="modelValue.name"
+              private
               @success="addAttachment"
               @failure="attachmentFailed"
             >
@@ -149,7 +167,6 @@
             </FileUploader>
             <EditorFixedMenu :items="fullToolbar" />
             <IconPicker
-              v-slot="{ togglePopover }"
               v-model="emoji"
               @update:modelValue="() => appendEmoji()"
             >
@@ -157,25 +174,33 @@
                 :tooltip="__('Insert Emoji')"
                 :icon="SmileIcon"
                 variant="ghost"
-                @click="togglePopover()"
               />
             </IconPicker>
           </div>
           <div class="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Button v-bind="discardButtonProps || {}" :label="__('Discard')" />
             <slot name="secondary-actions" />
-            <Button
-              variant="solid"
-              v-bind="submitButtonProps || {}"
-              :label="`${submitLabel || __('Send')} (${submitShortcutLabel})`"
-            />
+            <div class="flex">
+              <Button
+                variant="solid"
+                v-bind="submitButtonProps || {}"
+                :class="{ 'rounded-r-none': scheduleSend }"
+                :disabled="submitButtonProps?.disabled || sendBlocked"
+                :label="`${submitLabel || __('Send')} (${submitShortcutLabel})`"
+              />
+              <ScheduleSendButton
+                v-if="scheduleSend"
+                :disabled="submitButtonProps?.disabled || sendBlocked"
+                @schedule="scheduleSend"
+              />
+            </div>
           </div>
         </div>
       </div>
       <p
         v-if="uploadError"
         role="alert"
-        class="px-4 pb-2 text-sm text-ink-red-3"
+        class="px-4 pb-2 text-sm text-ink-red-2"
       >
         {{ uploadError }}
       </p>
@@ -190,11 +215,12 @@
 
 <script setup>
 import IconPicker from '@/components/IconPicker.vue'
+import ScheduleSendButton from '@/components/ScheduleSendButton.vue'
 import SmileIcon from '@/components/Icons/SmileIcon.vue'
 import EmailTemplateIcon from '@/components/Icons/EmailTemplateIcon.vue'
 import AttachmentIcon from '@/components/Icons/AttachmentIcon.vue'
 import AttachmentItem from '@/components/AttachmentItem.vue'
-import MultiSelectEmailInput from '@/components/Controls/MultiSelectEmailInput.vue'
+import EmailMultiSelect from '@/components/Controls/EmailMultiSelect.vue'
 import EmailTemplateSelectorModal from '@/components/Modals/EmailTemplateSelectorModal.vue'
 import {
   buildEditorExtensions,
@@ -208,7 +234,7 @@ import {
   EditorFixedMenu,
   EditorTableMenu,
 } from 'frappe-ui/editor'
-import { useTelemetry } from 'frappe-ui/frappe'
+import { useTelemetry } from '@framework/ui/telemetry'
 import { useDocument } from '@/data/document'
 import { validateEmail, submitShortcutLabel } from '@/utils'
 import Paragraph from '@tiptap/extension-paragraph'
@@ -224,6 +250,9 @@ const props = defineProps({
   discardButtonProps: { type: Object, default: () => ({}) },
   submitLabel: { type: String, default: '' },
   busy: Boolean,
+  // (sendAfter, label, confirmed) => void; shows the schedule-send menu next to Send
+  scheduleSend: { type: Function, default: null },
+  height: { type: Number, default: 0 },
 })
 const emit = defineEmits(['uploading'])
 
@@ -315,12 +344,15 @@ const extensions = buildEditorExtensions({
 
 const from = computed(() => {
   if (!user.doc || !user.doc.user_emails?.length) return []
-  let emails = user.doc.user_emails.map((e) => {
-    return {
-      label: e.email_account + ' <' + e.email_id + '>',
-      value: e.email_id,
-    }
-  })
+  // accounts without outgoing can't send; the backend would fall back to the default account
+  let emails = user.doc.user_emails
+    .filter((e) => e.enable_outgoing)
+    .map((e) => {
+      return {
+        label: e.email_account + ' <' + e.email_id + '>',
+        value: e.email_id,
+      }
+    })
 
   if (emails.length == 1 && emails[0].email_id === sessionUser) return []
 
@@ -344,6 +376,46 @@ watch(
 )
 
 const editor = computed(() => textEditor.value?.editor)
+
+const unsubscribedEmails = ref([])
+const checkingRecipients = ref(false)
+const sendBlocked = computed(
+  () => checkingRecipients.value || !!unsubscribedEmails.value.length,
+)
+
+const allRecipients = computed(() => [
+  ...new Set([...toEmails.value, ...ccEmails.value, ...bccEmails.value]),
+])
+
+watch(
+  [allRecipients, () => modelValue.value.name],
+  async ([emails, name], _, onCleanup) => {
+    let stale = false
+    onCleanup(() => (stale = true))
+    if (!emails.length || !name) {
+      unsubscribedEmails.value = []
+      checkingRecipients.value = false
+      return
+    }
+    checkingRecipients.value = true
+    // Fail open: frappe drops unsubscribed recipients on its own, so a failed
+    // check should not stop every email from being sent.
+    const unsubscribed = await call('crm.api.get_unsubscribed_emails', {
+      emails,
+      doctype: props.doctype,
+      name,
+    }).catch(() => [])
+    if (stale) return
+    unsubscribedEmails.value = unsubscribed
+    checkingRecipients.value = false
+  },
+  { immediate: true },
+)
+
+watch(unsubscribedEmails, (emails) => {
+  if (emails.some((e) => ccEmails.value.includes(e))) cc.value = true
+  if (emails.some((e) => bccEmails.value.includes(e))) bcc.value = true
+})
 
 function removeAttachment(attachment) {
   if (props.busy || uploading.value) return
@@ -413,5 +485,6 @@ defineExpose({
   toEmails,
   ccEmails,
   bccEmails,
+  sendBlocked,
 })
 </script>

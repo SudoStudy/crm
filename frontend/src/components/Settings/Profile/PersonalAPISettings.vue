@@ -63,7 +63,7 @@
         >
           {{ field.label }}
           <input
-            class="form-input rounded border border-outline-gray-2"
+            class="form-input rounded-4 border border-outline-gray-2"
             :type="revealed ? 'text' : 'password'"
             :value="credentials[field.key]"
             readonly
@@ -77,7 +77,7 @@
         />
       </div>
       <p v-if="notice" role="status" class="mt-4">{{ notice }}</p>
-      <p v-if="error" role="alert" class="mt-4 text-ink-red-4">{{ error }}</p>
+      <p v-if="error" role="alert" class="mt-4 text-ink-red-3">{{ error }}</p>
     </template>
   </SettingsLayoutBase>
 </template>

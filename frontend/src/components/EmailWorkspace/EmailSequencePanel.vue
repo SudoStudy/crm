@@ -15,7 +15,7 @@
       <select
         v-model="selected"
         :disabled="busy || disabled || editing || uploads.size > 0"
-        class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+        class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
       >
         <option value="">{{ __('Choose a saved sequence') }}</option>
         <option
@@ -42,7 +42,7 @@
     </div>
     <form
       v-if="editing"
-      class="flex flex-col gap-3 rounded border border-outline-gray-2 p-3"
+      class="flex flex-col gap-3 rounded-4 border border-outline-gray-2 p-3"
       @submit.prevent="save"
     >
       <label class="flex flex-col gap-1 text-sm text-ink-gray-7"
@@ -51,7 +51,7 @@
           v-model="template.title"
           required
           :disabled="busy || disabled || uploads.size > 0"
-          class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+          class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
         />
       </label>
       <div
@@ -70,7 +70,7 @@
               step="1"
               required
               :disabled="busy || disabled || uploads.size > 0"
-              class="w-28 rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+              class="w-28 rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
             />
           </label>
           <Button
@@ -90,7 +90,7 @@
             v-model="step.subject"
             required
             :disabled="busy || disabled || uploads.size > 0"
-            class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+            class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
           />
         </label>
         <RichTextField
@@ -98,7 +98,7 @@
           :editable="!busy && !disabled && uploads.size === 0"
           :fixed-menu="true"
           :bubble-menu="false"
-          editor-class="prose-sm min-h-24 rounded border border-outline-gray-2 p-2"
+          editor-class="prose-sm min-h-24 rounded-4 border border-outline-gray-2 p-2"
           @change="step.content = $event"
           @uploading="setUpload(index, $event)"
         />
@@ -142,7 +142,7 @@
           v-model="sender"
           required
           :disabled="busy || disabled || uploads.size > 0"
-          class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+          class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
         >
           <option value="" disabled>
             {{ __('Choose your connected mailbox') }}
@@ -158,7 +158,7 @@
           v-model="recipients"
           required
           :disabled="busy || disabled || uploads.size > 0"
-          class="rounded border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
+          class="rounded-4 border border-outline-gray-2 bg-surface-white p-2 text-ink-gray-9"
         />
       </label>
       <ScheduleFields
@@ -166,7 +166,7 @@
         v-model:timezone="timezone"
         :disabled="busy || disabled || uploads.size > 0"
       />
-      <div v-if="preview.length" class="rounded bg-surface-gray-2 p-3">
+      <div v-if="preview.length" class="rounded-4 bg-surface-gray-2 p-3">
         <p class="mb-2 text-sm font-medium text-ink-gray-8">
           {{ __('Scheduled steps') }}
         </p>
@@ -179,7 +179,7 @@
           </li>
         </ol>
       </div>
-      <p v-if="previewError" role="alert" class="text-sm text-ink-red-3">
+      <p v-if="previewError" role="alert" class="text-sm text-ink-red-2">
         {{ previewError }}
       </p>
       <Button
@@ -191,7 +191,7 @@
         "
       />
     </form>
-    <p v-if="error" role="alert" class="text-sm text-ink-red-3">{{ error }}</p>
+    <p v-if="error" role="alert" class="text-sm text-ink-red-2">{{ error }}</p>
   </section>
 </template>
 <script setup>
