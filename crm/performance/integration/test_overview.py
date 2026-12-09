@@ -85,7 +85,8 @@ class TestOverviewMetrics(IntegrationTestCase):
 
 	def metrics(self, user, **kwargs):
 		frappe.set_user(user)
-		return get_activity_metrics(self.today, self.today, "day", **kwargs)
+		kwargs.setdefault("granularity", "day")
+		return get_activity_metrics(self.today, self.today, **kwargs)
 
 	def test_rep_counts_only_self(self):
 		result = self.metrics(self.rep)
