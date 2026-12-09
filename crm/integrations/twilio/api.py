@@ -145,7 +145,10 @@ def update_call_log(call_sid, status=None):
 
 	try:
 		call_details = twilio.get_call_info(call_sid)
-		call_log = frappe.get_doc("CRM Call Log", call_sid)
+		# Twilio sends ringing/answered callbacks within milliseconds of each other.
+		# Lock the row so concurrent callbacks save one after another instead of
+		# failing with TimestampMismatchError.
+		call_log = frappe.get_doc("CRM Call Log", call_sid, for_update=True)
 		call_log.status = TwilioCallDetails.get_call_status(status or call_details.status)
 		call_log.duration = call_details.duration
 		call_log.start_time = get_datetime_from_timestamp(call_details.start_time)
@@ -187,9 +190,13 @@ def update_call_status_info(**kwargs):
 	validate_twilio_request(args)
 
 	parent_call_sid = args.ParentCallSid
-	call_log = update_call_log(parent_call_sid, status=args.CallStatus)
-	if not call_log:
+	if not frappe.db.exists("CRM Call Log", parent_call_sid):
 		frappe.throw(_("Call log not found"), frappe.DoesNotExistError)
+
+	# Always relay the status to the browser, even if saving the call log failed:
+	# the call UI only shows the in-call controls (keypad, mute, notes) after it
+	# receives "in-progress".
+	update_call_log(parent_call_sid, status=args.CallStatus)
 
 	call_info = {
 		"ParentCallSid": args.ParentCallSid,
