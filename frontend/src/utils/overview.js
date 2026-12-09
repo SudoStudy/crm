@@ -63,7 +63,7 @@ export const METRICS = [
     label: 'Leads moved forward',
     short: 'Moved forward',
     help: 'Status changes on leads and deals made by this person. Moves to a Lost status are not counted.',
-    color: '--ink-orange-7',
+    color: '--ink-gray-7',
   },
 ]
 export const METRIC_KEYS = METRICS.map((metric) => metric.key)
