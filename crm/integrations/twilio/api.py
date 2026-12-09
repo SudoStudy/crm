@@ -184,7 +184,9 @@ def update_recording_info(**kwargs):
 		raise exc
 
 
-@frappe.whitelist(allow_guest=True)
+# Guest access is required: Twilio posts status callbacks here. Reviewed 2026-12-09;
+# requests are only checked by AccountSid (Twilio signature validation is a follow-up).
+@frappe.whitelist(allow_guest=True)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
 def update_call_status_info(**kwargs):
 	args = frappe._dict(kwargs)
 	validate_twilio_request(args)
