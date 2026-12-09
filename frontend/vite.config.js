@@ -81,6 +81,8 @@ export default defineConfig(async ({ mode }) => {
         'vue-router',
         'frappe-ui',
         'dompurify',
+        // @framework/ui's usePhone composable imports @vueuse/core (frappe develop/version-16)
+        '@vueuse/core',
         // ConditionBuilder's drag handles; resolved from the host for the same reason
         'vuedraggable',
         '@tiptap/core',
