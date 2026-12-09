@@ -32,3 +32,4 @@ crm.patches.v1_0.reorder_address_quick_entry_layout
 crm.patches.v1_0.set_seen_for_existing_deals_and_leads
 crm.patches.v1_0.native_performance_targets
 crm.patches.v1_0.performance_call_costs
+crm.patches.v1_0.add_next_action_fields_to_layouts

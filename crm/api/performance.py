@@ -205,6 +205,69 @@ def get_activity(
 	return load_activity(users, mode, page, page_size, kind=kind)
 
 
+def activity_scope(salesperson=None):
+	"""Reps: always themselves. Managers: one CRM user, or "all" (the CRM directory)."""
+	user, manager = identity()
+	if salesperson in (None, "", "all"):
+		if not manager:
+			if salesperson == "all":
+				frappe.throw(_("You can view only your own activity"), frappe.PermissionError)
+			return [user], manager, False
+		return [row["name"] for row in crm_users()], manager, True
+	if salesperson == "team":
+		frappe.throw(_("Choose everyone or one salesperson"), frappe.ValidationError)
+	return resolve_scope(salesperson), manager, False
+
+
+@frappe.whitelist()
+def get_activity_metrics(
+	from_date: str | None = None,
+	to_date: str | None = None,
+	granularity: str = "day",
+	salesperson: str | None = None,
+):
+	"""Aggregate activity counts per day/week/month; per-rep rows for managers only."""
+	from crm.performance.overview import activity_metrics, parse_range
+
+	users, manager, everyone = activity_scope(salesperson)
+	try:
+		start, end, granularity = parse_range(from_date, to_date, granularity)
+	except ValueError as error:
+		frappe.throw(str(error), frappe.ValidationError)
+	user_emails = {
+		row["email"]: row["name"]
+		for row in frappe.get_all(
+			"User", filters={"user_type": "System User"}, fields=["name", "email"], limit_page_length=0
+		)
+		if row.get("email")
+	}
+	result = activity_metrics(
+		lambda query, params: frappe.db.sql(query, params, as_dict=True),
+		users,
+		start,
+		end,
+		granularity,
+		user_emails=user_emails,
+		include_reps=manager,
+	)
+	result["salesperson"] = "all" if everyone else users[0] if users else None
+	result["timezone"] = frappe.utils.get_system_timezone()
+	if manager:
+		names = (
+			{
+				row["name"]: row.get("full_name") or row["name"]
+				for row in frappe.get_all(
+					"User", filters={"name": ["in", users]}, fields=["name", "full_name"], limit_page_length=0
+				)
+			}
+			if users
+			else {}
+		)
+		for row in result["by_rep"]:
+			row["full_name"] = names.get(row["user"], row["user"])
+	return result
+
+
 @frappe.whitelist(methods=["POST"])
 def set_target(salesperson: str, month: str, amount: int | float | str, recurring: bool | int | str = False):
 	manager = identity()[1]

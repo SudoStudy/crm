@@ -11,9 +11,9 @@ import router from '@/router'
 
 export const navigationItems = [
   {
-    label: 'Performance',
+    label: 'Overview',
     icon: LucideChartNoAxesCombined,
-    route: 'Performance',
+    route: 'Overview',
   },
   {
     label: 'Dashboard',

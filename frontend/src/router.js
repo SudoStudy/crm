@@ -37,9 +37,15 @@ const routes = [
     component: () => import('@/pages/Dashboard.vue'),
   },
   {
+    path: '/overview',
+    name: 'Overview',
+    component: () => import('@/pages/Overview.vue'),
+  },
+  {
+    // Old bookmarks: the page was renamed from Performance to Overview.
     path: '/performance',
     name: 'Performance',
-    component: () => import('@/pages/Performance.vue'),
+    redirect: (to) => ({ name: 'Overview', query: to.query }),
   },
   {
     alias: '/leads',

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, nextTick } from 'vue'
 import { createRouter, createMemoryHistory } from 'vue-router'
 
-const mocks = vi.hoisted(() => ({ call: vi.fn() }))
+const mocks = vi.hoisted(() => ({ call: vi.fn(), metrics: vi.fn() }))
 vi.mock('frappe-ui', async () => ({
   Button: (
     await import(
@@ -14,9 +14,17 @@ vi.mock('frappe-ui', async () => ({
       '../../node_modules/frappe-ui/src/components/Dialog/Dialog.vue'
     )
   ).default,
-  call: mocks.call,
+  Tooltip: { template: '<span><slot /></span>' },
+  AxisChart: {
+    props: ['config'],
+    template: '<div data-testid="axis-chart">{{ config.series.length }}</div>',
+  },
+  call: (method, params) =>
+    method.endsWith('get_activity_metrics')
+      ? mocks.metrics(method, params)
+      : mocks.call(method, params),
 }))
-import Performance from '@/pages/Performance.vue'
+import Overview from '@/pages/Overview.vue'
 
 const context = {
   user: 'rep@example.com',
@@ -88,12 +96,38 @@ const activity = {
   page_size: 50,
   total: 1,
 }
+const metrics = {
+  from_date: '2026-09-08',
+  to_date: '2026-10-07',
+  granularity: 'day',
+  buckets: [
+    {
+      bucket: '2026-10-06',
+      emails_sent: 2,
+      replies_received: 1,
+      lead_emails_added: 0,
+      calls_made: 3,
+      calls_connected: 1,
+      talk_time: 125,
+      leads_moved_forward: 1,
+    },
+  ],
+  totals: {
+    emails_sent: 2,
+    replies_received: 1,
+    lead_emails_added: 0,
+    calls_made: 3,
+    calls_connected: 1,
+    talk_time: 125,
+    leads_moved_forward: 1,
+  },
+}
 const settle = async () => {
   await new Promise((resolve) => setTimeout(resolve, 0))
   await nextTick()
 }
 
-describe('Native Performance page', () => {
+describe('Overview page', () => {
   let app, root, router, header
   const button = (label) =>
     [...document.querySelectorAll('button')].find(
@@ -105,7 +139,7 @@ describe('Native Performance page', () => {
     router = createRouter({
       history: createMemoryHistory(),
       routes: [
-        { path: '/performance', name: 'Performance', component: Performance },
+        { path: '/overview', name: 'Overview', component: Overview },
         {
           path: '/deals/:dealId',
           name: 'Deal',
@@ -118,19 +152,28 @@ describe('Native Performance page', () => {
         },
       ],
     })
-    await router.push({ name: 'Performance', query })
+    await router.push({ name: 'Overview', query })
     await router.isReady()
     root = document.createElement('div')
     header = document.createElement('div')
     header.id = 'app-header'
     document.body.append(header, root)
-    app = createApp(Performance)
+    app = createApp(Overview)
     app.use(router)
     app.config.globalProperties.__ = globalThis.__
     app.mount(root)
     await settle()
   }
+  async function openFeed() {
+    if (router.currentRoute.value.query.tab !== 'activity') {
+      button('Activity').click()
+      await settle()
+    }
+    root.querySelector('[aria-controls="performance-activity-body"]').click()
+    await settle()
+  }
   beforeEach(() => {
+    mocks.metrics.mockReset().mockResolvedValue(metrics)
     mocks.call
       .mockReset()
       .mockImplementation((method) =>
@@ -151,12 +194,10 @@ describe('Native Performance page', () => {
   })
 
   it('renders real summary and linked activity while locking a rep to self', async () => {
-    await mount({ salesperson: 'other@example.com' })
+    await mount({ salesperson: 'other@example.com', tab: 'pipeline' })
     expect(root.textContent).toContain('Riverside Academy')
     expect(root.textContent).toContain('Expected MRR (USD)')
-    expect(root.textContent).toContain('Twilio spend')
-    expect(root.textContent).toContain('$0.1900')
-    expect(root.textContent).toContain('Calls awaiting billing')
+    expect(root.textContent).not.toContain('Twilio spend')
     const cells = [...root.querySelectorAll('tbody tr td')].map((cell) =>
       cell.textContent.trim(),
     )
@@ -177,13 +218,20 @@ describe('Native Performance page', () => {
       mocks.call.mock.calls.find(([m]) => m.endsWith('get_summary'))[1]
         .salesperson,
     ).toBe(context.user)
+    button('Costs').click()
+    await settle()
+    expect(root.textContent).toContain('Twilio spend')
+    expect(root.textContent).toContain('$0.1900')
+    expect(root.textContent).toContain('Calls awaiting billing')
+    expect(root.textContent).not.toContain('Riverside Academy')
+    await openFeed()
     expect(root.querySelector('details').textContent).toContain('CRM Call Log')
     expect(root.querySelector('details').textContent).toContain(
       'Reached department',
     )
   })
   it('persists quarter navigation and does not refetch independent daily activity', async () => {
-    await mount()
+    await mount({ tab: 'pipeline' })
     mocks.call.mockClear()
     button('Quarter').click()
     await settle()
@@ -221,7 +269,7 @@ describe('Native Performance page', () => {
               },
       ),
     )
-    await mount()
+    await mount({ tab: 'pipeline' })
     button('Edit forecast').click()
     await settle()
     for (const [label, value] of [
@@ -257,7 +305,7 @@ describe('Native Performance page', () => {
         })
       return Promise.resolve({ ...summary, actual: 999 })
     })
-    await mount()
+    await mount({ tab: 'pipeline' })
     button('Next period').click()
     await settle()
     resolveOld({ ...summary, actual: 1 })
@@ -269,6 +317,7 @@ describe('Native Performance page', () => {
 
   it('filters activity on the server before pagination and keeps summary independent', async () => {
     await mount()
+    await openFeed()
     mocks.call.mockClear()
     const kind = root.querySelector('[aria-label="Activity type"]')
     kind.value = 'call'
@@ -300,20 +349,21 @@ describe('Native Performance page', () => {
             : { ...summary, total: 25, page: p.page },
       ),
     )
-    await mount()
+    await mount({ tab: 'pipeline' })
     button('Next deals').click()
     await settle()
     expect(mocks.call).toHaveBeenCalledWith(
       'crm.api.performance.get_summary',
       expect.objectContaining({ page: 2 }),
     )
+    expect(button('Next deals').disabled).toBe(true)
+    await openFeed()
     button('Next activity').click()
     await settle()
     expect(mocks.call).toHaveBeenCalledWith(
       'crm.api.performance.get_activity',
       expect.objectContaining({ page: 2 }),
     )
-    expect(button('Next deals').disabled).toBe(true)
     expect(button('Next activity').disabled).toBe(true)
   })
 
@@ -331,12 +381,13 @@ describe('Native Performance page', () => {
               },
       ),
     )
-    await mount({ salesperson: 'team' })
+    await mount({ salesperson: 'team', tab: 'pipeline' })
     expect(button('Edit target').disabled).toBe(true)
     expect(root.textContent).toContain('Monthly targets are missing.')
-    expect(root.textContent).toContain('Activity history unavailable.')
     expect(root.textContent).toContain('Team includes: Rep')
     expect(root.textContent).toContain('Not set')
+    await openFeed()
+    expect(root.textContent).toContain('Activity history unavailable.')
   })
   it('does not call a zero target met when coverage is undefined', async () => {
     mocks.call.mockImplementation((m) =>
@@ -357,7 +408,7 @@ describe('Native Performance page', () => {
               },
       ),
     )
-    await mount()
+    await mount({ tab: 'pipeline' })
     expect(root.textContent).not.toContain('Target met')
     expect(root.textContent).toContain('Target is zero')
   })
@@ -369,9 +420,8 @@ describe('Native Performance page', () => {
           ? Promise.resolve({ ...activity, days: [], total: 0 })
           : Promise.reject(new Error('Service unavailable')),
     )
-    await mount()
+    await mount({ tab: 'pipeline' })
     expect(root.textContent).toContain('Service unavailable')
-    expect(root.textContent).toContain('No recorded activity')
     mocks.call.mockImplementation((m) =>
       Promise.resolve(
         m.endsWith('get_activity')
@@ -382,6 +432,15 @@ describe('Native Performance page', () => {
     button('Retry summary').click()
     await settle()
     expect(root.textContent).toContain('No contributing deals')
+    mocks.call.mockImplementation((m) =>
+      Promise.resolve(
+        m.endsWith('get_context')
+          ? context
+          : { ...activity, days: [], total: 0 },
+      ),
+    )
+    await openFeed()
+    expect(root.textContent).toContain('No recorded activity')
   })
   it('lets managers edit an explicitly selected quarter month and recurring effective month', async () => {
     mocks.call.mockImplementation((m) =>
@@ -399,7 +458,7 @@ describe('Native Performance page', () => {
               },
       ),
     )
-    await mount({ period: 'quarter' })
+    await mount({ period: 'quarter', tab: 'pipeline' })
     button('Edit target').click()
     await settle()
     const month = document.querySelector('[aria-label="Target month"]')
@@ -437,7 +496,7 @@ describe('Native Performance page', () => {
             : summary,
       ),
     )
-    await mount({ anchor: '2026-09-01' })
+    await mount({ anchor: '2026-09-01', tab: 'pipeline' })
     button('Edit target').click()
     await settle()
     expect(
@@ -448,5 +507,158 @@ describe('Native Performance page', () => {
       'Recurring targets must start in the current or a future month.',
     )
     expect(button('Save target').disabled).toBe(false)
+  })
+
+  describe('Activity tab', () => {
+    const managerContext = { ...context, manager: true, team_users: [] }
+    const byRep = [
+      { user: 'rep@example.com', full_name: 'Rep', ...metrics.totals },
+      {
+        user: 'other@example.com',
+        full_name: 'Other',
+        ...metrics.totals,
+        emails_sent: 9,
+        calls_made: 0,
+      },
+    ]
+    const kpi = (key) =>
+      root.querySelector(`[data-testid="kpi-${key}"]`).textContent
+
+    it('is the default tab, locks reps to themselves and loads lazily', async () => {
+      await mount()
+      expect(mocks.metrics).toHaveBeenCalledTimes(1)
+      expect(mocks.metrics.mock.calls[0][1]).toEqual({
+        from_date: '2026-09-08',
+        to_date: '2026-10-07',
+        granularity: 'day',
+        salesperson: context.user,
+      })
+      expect(kpi('emails_sent')).toContain('2')
+      expect(kpi('calls_connected')).toContain('2m talk time · 33% of calls')
+      expect(root.querySelector('[aria-label="Rep"]')).toBeNull()
+      expect(root.textContent).not.toContain('By rep')
+      expect(root.querySelector('[data-testid="axis-chart"]').textContent).toBe(
+        '2',
+      )
+      const methods = mocks.call.mock.calls.map(([m]) => m)
+      expect(methods.some((m) => m.endsWith('get_summary'))).toBe(false)
+      expect(methods.some((m) => m.endsWith('get_activity'))).toBe(false)
+    })
+
+    it('refetches for granularity, range and custom dates and toggles chart metrics', async () => {
+      await mount()
+      button('Week').click()
+      await settle()
+      expect(router.currentRoute.value.query.grain).toBe('week')
+      expect(mocks.metrics.mock.calls.at(-1)[1].granularity).toBe('week')
+      const range = root.querySelector('[aria-label="Date range"]')
+      range.value = 'month'
+      range.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+      expect(mocks.metrics.mock.calls.at(-1)[1]).toMatchObject({
+        from_date: '2026-10-01',
+        to_date: '2026-10-07',
+        granularity: 'week',
+      })
+      range.value = 'custom'
+      range.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+      const from = root.querySelector('[aria-label="From date"]')
+      from.value = '2026-08-01'
+      from.dispatchEvent(new Event('change', { bubbles: true }))
+      await settle()
+      expect(mocks.metrics.mock.calls.at(-1)[1]).toMatchObject({
+        from_date: '2026-08-01',
+        to_date: '2026-10-07',
+      })
+      button('Talk time').click()
+      await settle()
+      expect(router.currentRoute.value.query.chart).toBe(
+        'emails_sent,calls_made,talk_time',
+      )
+      expect(root.querySelector('[data-testid="axis-chart"]').textContent).toBe(
+        '3',
+      )
+    })
+
+    it('shows managers everyone with a sortable per-rep table that filters on click', async () => {
+      mocks.call.mockImplementation((m) =>
+        Promise.resolve(
+          m.endsWith('get_context')
+            ? managerContext
+            : m.endsWith('get_activity')
+              ? activity
+              : summary,
+        ),
+      )
+      mocks.metrics.mockResolvedValue({ ...metrics, by_rep: byRep })
+      await mount()
+      expect(mocks.metrics.mock.calls[0][1].salesperson).toBe('all')
+      const names = () =>
+        [...root.querySelectorAll('#overview-reps-body tbody tr')].map((row) =>
+          row.cells[0].textContent.trim(),
+        )
+      expect(names()).toEqual(['Other', 'Rep'])
+      const header = (label) =>
+        [...root.querySelectorAll('#overview-reps-body th button')].find((b) =>
+          b.textContent.trim().startsWith(label),
+        )
+      header('Calls').click()
+      await settle()
+      expect(names()).toEqual(['Rep', 'Other'])
+      expect(header('Calls').parentElement.getAttribute('aria-sort')).toBe(
+        'descending',
+      )
+      header('Calls').click()
+      await settle()
+      expect(names()).toEqual(['Other', 'Rep'])
+      root.querySelector('#overview-reps-body tbody tr').click()
+      await settle()
+      expect(router.currentRoute.value.query.rep).toBe('other@example.com')
+      expect(mocks.metrics.mock.calls.at(-1)[1].salesperson).toBe(
+        'other@example.com',
+      )
+      expect(root.querySelector('#overview-reps-body')).toBeNull()
+      root.querySelector('[aria-controls="performance-activity-body"]').click()
+      await settle()
+      expect(mocks.call).toHaveBeenCalledWith(
+        'crm.api.performance.get_activity',
+        expect.objectContaining({ salesperson: 'other@example.com' }),
+      )
+    })
+
+    it('shows empty, error and retry states', async () => {
+      mocks.metrics.mockResolvedValue({
+        ...metrics,
+        totals: Object.fromEntries(
+          Object.keys(metrics.totals).map((key) => [key, 0]),
+        ),
+      })
+      await mount()
+      expect(root.textContent).toContain('No activity recorded in this range.')
+      expect(root.querySelector('[data-testid="axis-chart"]')).toBeNull()
+      app.unmount()
+      root.remove()
+      header.remove()
+      mocks.metrics.mockRejectedValueOnce(new Error('Database busy'))
+      await mount({ range: '7d' })
+      expect(root.textContent).toContain('Database busy')
+      mocks.metrics.mockResolvedValue(metrics)
+      button('Retry activity numbers').click()
+      await settle()
+      expect(kpi('calls_made')).toContain('3')
+    })
+
+    it('collapses and expands sections', async () => {
+      await mount()
+      const toggle = root.querySelector(
+        '[aria-controls="overview-totals-body"]',
+      )
+      expect(toggle.getAttribute('aria-expanded')).toBe('true')
+      toggle.click()
+      await settle()
+      expect(toggle.getAttribute('aria-expanded')).toBe('false')
+      expect(root.querySelector('[data-testid="kpi-emails_sent"]')).toBeNull()
+    })
   })
 })
