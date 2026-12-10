@@ -45,12 +45,15 @@ class TestMissedCallTwiML(FrappeTestCase):
 		self.assertIn("update_voicemail_info", xml)
 
 
+OWNERS = {
+	"a@x.com": {"name": "a@x.com", "call_receiving_device": "Computer", "mobile_no": None},
+	"b@x.com": {"name": "b@x.com", "call_receiving_device": "Computer", "mobile_no": None},
+	"c@x.com": {"name": "c@x.com", "call_receiving_device": "Computer", "mobile_no": None},
+}
+
+
 class TestCallAttenders(FrappeTestCase):
-	owners = {
-		"a@x.com": {"name": "a@x.com", "call_receiving_device": "Computer", "mobile_no": None},
-		"b@x.com": {"name": "b@x.com", "call_receiving_device": "Computer", "mobile_no": None},
-		"c@x.com": {"name": "c@x.com", "call_receiving_device": "Computer", "mobile_no": None},
-	}
+	owners = OWNERS
 
 	@patch.object(twilio_handler, "get_record_owner_for_number", return_value="b@x.com")
 	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=["a@x.com", "b@x.com"])
@@ -138,7 +141,8 @@ class TestMissedCallTracking(FrappeTestCase):
 				RecordingDuration="17",
 			)
 		self.assertEqual(
-			frappe.db.get_value("CRM Call Log", "CAmissed", "recording_url"), "https://api.twilio.com/rec/REtest"
+			frappe.db.get_value("CRM Call Log", "CAmissed", "recording_url"),
+			"https://api.twilio.com/rec/REtest",
 		)
 		task = self.tasks()[0]
 		self.assertTrue(task.title.startswith("Voicemail"))

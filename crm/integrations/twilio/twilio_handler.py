@@ -258,9 +258,10 @@ def get_the_call_attenders(owners, caller=None):
 
 	if caller:
 		record_owner = get_record_owner_for_number(caller)
-		if record_owner in current_loggedin_users and owners.get(record_owner, {}).get(
-			"call_receiving_device"
-		) != "Phone":
+		if (
+			record_owner in current_loggedin_users
+			and owners.get(record_owner, {}).get("call_receiving_device") != "Phone"
+		):
 			return [owners[record_owner]]
 
 	attenders = []
