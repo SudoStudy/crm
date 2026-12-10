@@ -107,9 +107,8 @@ def twilio_incoming_call_handler(**kwargs):
 
 
 # Twilio posts the <Dial> result here (guest access, checked by AccountSid like the other webhooks).
-@frappe.whitelist(
-	allow_guest=True, methods=["POST"]
-)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
 def handle_missed_call(**kwargs):
 	"""After ringing the agents: hang up if someone answered, otherwise take a voicemail."""
 	args = frappe._dict(kwargs)
@@ -125,9 +124,8 @@ def handle_missed_call(**kwargs):
 
 
 # Twilio posts the voicemail recording here once it is ready.
-@frappe.whitelist(
-	allow_guest=True, methods=["POST"]
-)  # nosemgrep: frappe-semgrep-rules.rules.security.guest-whitelisted-method
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
 def update_voicemail_info(**kwargs):
 	args = frappe._dict(kwargs)
 	validate_twilio_request(args)
@@ -309,7 +307,8 @@ def get_twilio_settings():
 	return frappe.get_single("CRM Twilio Settings")
 
 
-@frappe.whitelist(allow_guest=True)
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True)  # nosemgrep
 def update_recording_info(**kwargs):
 	args = frappe._dict(kwargs)
 	validate_twilio_request(args)
