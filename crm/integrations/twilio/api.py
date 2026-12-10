@@ -293,6 +293,18 @@ def update_call_log(call_sid, status=None):
 		frappe.db.commit()
 
 
+# When several browsers ring, the legs nobody answered report busy/canceled/no-answer after the
+# call was already answered or marked missed; they must not overwrite that status.
+FINAL_CALL_STATUSES = ("In Progress", "Completed", "No Answer")
+UNANSWERED_LEG_STATUSES = ("busy", "canceled", "no-answer", "failed")
+
+
+def is_stale_leg_status(call_sid, leg_status):
+	if (leg_status or "").lower() not in UNANSWERED_LEG_STATUSES:
+		return False
+	return frappe.db.get_value("CRM Call Log", call_sid, "status") in FINAL_CALL_STATUSES
+
+
 def get_twilio_settings():
 	return frappe.get_single("CRM Twilio Settings")
 
@@ -331,7 +343,8 @@ def update_call_status_info(**kwargs):
 	# Always relay the status to the browser, even if saving the call log failed:
 	# the call UI only shows the in-call controls (keypad, mute, notes) after it
 	# receives "in-progress".
-	update_call_log(parent_call_sid, status=args.CallStatus)
+	if not is_stale_leg_status(parent_call_sid, args.CallStatus):
+		update_call_log(parent_call_sid, status=args.CallStatus)
 
 	call_info = {
 		"ParentCallSid": args.ParentCallSid,

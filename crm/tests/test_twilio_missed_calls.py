@@ -1,3 +1,4 @@
+import random
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -74,28 +75,45 @@ class TestCallAttenders(FrappeTestCase):
 
 
 class TestMissedCallTracking(FrappeTestCase):
+	# The handlers commit (Twilio webhooks), so each test uses its own call and cleans up.
 	def tearDown(self):
 		frappe.db.rollback()
+		for task in frappe.get_all(
+			"CRM Task", filters={"description": ["like", f"%{self.caller}%"]}, pluck="name"
+		):
+			frappe.delete_doc("CRM Task", task, force=True, ignore_permissions=True)
+		if frappe.db.exists("CRM Call Log", self.sid):
+			frappe.delete_doc("CRM Call Log", self.sid, force=True, ignore_permissions=True)
+		if self.agent_backup == "created":
+			frappe.delete_doc("CRM Telephony Agent", self.owner, force=True, ignore_permissions=True)
+		elif self.agent_backup is not None:
+			frappe.db.set_value("CRM Telephony Agent", self.owner, "twilio_number", self.agent_backup[0])
+		if frappe.db.exists("CRM Lead", self.lead.name):
+			frappe.delete_doc("CRM Lead", self.lead.name, force=True, ignore_permissions=True)
+		frappe.db.commit()  # nosemgrep
 
 	def setUp(self):
+		self.sid = "CA" + frappe.generate_hash(length=16)
+		self.caller = "+44207" + "".join(random.choices("0123456789", k=7))
+		self.agent_backup = None
 		self.owner = frappe.db.get_value("User", {"name": ["not in", ["Guest", "Administrator"]]}, "name")
 		self.lead = frappe.get_doc(
 			{
 				"doctype": "CRM Lead",
 				"first_name": "Missed call",
 				"organization": "Missed Call Academy",
-				"mobile_no": CALLER,
+				"mobile_no": self.caller,
 				"lead_owner": self.owner,
 			}
 		).insert(ignore_permissions=True)
 		self.call = frappe.get_doc(
 			{
 				"doctype": "CRM Call Log",
-				"id": "CAmissed",
-				"name": "CAmissed",
+				"id": self.sid,
+				"name": self.sid,
 				"type": "Incoming",
 				"status": "Ringing",
-				"from": CALLER,
+				"from": self.caller,
 				"to": NUMBER,
 				"telephony_medium": "Twilio",
 			}
@@ -112,7 +130,7 @@ class TestMissedCallTracking(FrappeTestCase):
 
 	def missed(self, status="no-answer"):
 		with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
-			return api.handle_missed_call(AccountSid=ACCOUNT, CallSid="CAmissed", DialCallStatus=status)
+			return api.handle_missed_call(AccountSid=ACCOUNT, CallSid=self.sid, DialCallStatus=status)
 
 	def test_answered_call_just_hangs_up(self):
 		resp = self.missed("completed")
@@ -129,19 +147,19 @@ class TestMissedCallTracking(FrappeTestCase):
 		self.assertEqual(tasks[0].assigned_to, self.owner)
 		self.assertEqual((tasks[0].priority, tasks[0].status), ("High", "Todo"))
 		self.assertIn("Missed Call Academy", tasks[0].title)
-		self.assertEqual(frappe.db.get_value("CRM Call Log", "CAmissed", "status"), "No Answer")
+		self.assertEqual(frappe.db.get_value("CRM Call Log", self.sid, "status"), "No Answer")
 
 	def test_voicemail_is_attached_to_call_log_and_task(self):
 		self.missed()
 		with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
 			api.update_voicemail_info(
 				AccountSid=ACCOUNT,
-				CallSid="CAmissed",
+				CallSid=self.sid,
 				RecordingUrl="https://api.twilio.com/rec/REtest",
 				RecordingDuration="17",
 			)
 		self.assertEqual(
-			frappe.db.get_value("CRM Call Log", "CAmissed", "recording_url"),
+			frappe.db.get_value("CRM Call Log", self.sid, "recording_url"),
 			"https://api.twilio.com/rec/REtest",
 		)
 		task = self.tasks()[0]
@@ -152,8 +170,10 @@ class TestMissedCallTracking(FrappeTestCase):
 		self.call.links = []
 		self.call.save(ignore_permissions=True)
 		if frappe.db.exists("CRM Telephony Agent", self.owner):
+			self.agent_backup = (frappe.db.get_value("CRM Telephony Agent", self.owner, "twilio_number"),)
 			frappe.db.set_value("CRM Telephony Agent", self.owner, "twilio_number", NUMBER)
 		else:
+			self.agent_backup = "created"
 			frappe.get_doc(
 				{
 					"doctype": "CRM Telephony Agent",
@@ -163,14 +183,25 @@ class TestMissedCallTracking(FrappeTestCase):
 				}
 			).insert(ignore_permissions=True)
 
-		api.record_missed_call("CAmissed")
+		api.record_missed_call(self.sid)
 
 		tasks = frappe.get_all(
 			"CRM Task",
-			filters={"description": ["like", f"%{CALLER}%"]},
+			filters={"description": ["like", f"%{self.caller}%"]},
 			fields=["title", "assigned_to", "reference_docname"],
 		)
 		self.assertEqual(len(tasks), 1)
-		self.assertEqual(tasks[0].title, f"Missed call from {CALLER}: call back")
+		self.assertEqual(tasks[0].title, f"Missed call from {self.caller}: call back")
 		self.assertEqual(tasks[0].assigned_to, self.owner)
 		self.assertFalse(tasks[0].reference_docname)
+
+
+class TestStaleLegStatus(FrappeTestCase):
+	@patch.object(api.frappe.db, "get_value", return_value="In Progress")
+	def test_unanswered_sibling_leg_does_not_overwrite_answered_call(self, _):
+		self.assertTrue(api.is_stale_leg_status("CA1", "canceled"))
+		self.assertFalse(api.is_stale_leg_status("CA1", "completed"))
+
+	@patch.object(api.frappe.db, "get_value", return_value="Ringing")
+	def test_first_unanswered_status_still_applies(self, _):
+		self.assertFalse(api.is_stale_leg_status("CA1", "no-answer"))
