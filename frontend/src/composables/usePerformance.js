@@ -3,7 +3,17 @@ import { useRoute, useRouter } from 'vue-router'
 import { call } from 'frappe-ui'
 import { normalizeFilters } from '@/utils/performance'
 
-export function usePerformance() {
+/**
+ * Pipeline/target summary and the activity feed. Loads are lazy: ``summaryActive``
+ * and ``activityActive`` gate fetching (e.g. by Overview tab), and
+ * ``activitySalesperson`` lets the feed follow a different selection than the
+ * pipeline filters. Defaults keep the original eager behaviour.
+ */
+export function usePerformance({
+  summaryActive = () => true,
+  activityActive = () => true,
+  activitySalesperson = () => null,
+} = {}) {
   const route = useRoute()
   const router = useRouter()
   const context = ref(null)
@@ -72,7 +82,8 @@ export function usePerformance() {
     activityError.value = ''
     activity.value = null
     activityPage.value = page
-    const { salesperson, mode, kind } = filters.value
+    const { mode, kind } = filters.value
+    const salesperson = activitySalesperson() || filters.value.salesperson
     try {
       const data = await call('crm.api.performance.get_activity', {
         salesperson,
@@ -99,23 +110,39 @@ export function usePerformance() {
     })
   }
 
+  // Reload only when a gated section is visible and its inputs changed since
+  // its last load, so switching tabs back does not refetch.
+  let summaryKey = null
+  let activityKey = null
   watch(
     () =>
       filters.value &&
+      summaryActive() &&
       [
         filters.value.salesperson,
         filters.value.period,
         filters.value.anchor,
       ].join('|'),
-    () => loadSummary(1),
+    (key) => {
+      if (!key || key === summaryKey) return
+      summaryKey = key
+      loadSummary(1)
+    },
   )
   watch(
     () =>
       filters.value &&
-      [filters.value.salesperson, filters.value.mode, filters.value.kind].join(
-        '|',
-      ),
-    () => loadActivity(1),
+      activityActive() &&
+      [
+        activitySalesperson() || filters.value.salesperson,
+        filters.value.mode,
+        filters.value.kind,
+      ].join('|'),
+    (key) => {
+      if (!key || key === activityKey) return
+      activityKey = key
+      loadActivity(1)
+    },
   )
   onBeforeUnmount(() => {
     summaryRequest++
