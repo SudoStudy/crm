@@ -56,22 +56,20 @@ OWNERS = {
 class TestCallAttenders(FrappeTestCase):
 	owners = OWNERS
 
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value="b@x.com")
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=["a@x.com", "b@x.com"])
-	def test_logged_in_record_owner_rings_alone(self, *_):
-		self.assertEqual([a["name"] for a in get_the_call_attenders(self.owners, CALLER)], ["b@x.com"])
-
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value="c@x.com")
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=["a@x.com", "b@x.com"])
-	def test_otherwise_every_logged_in_agent_rings(self, *_):
+	def test_every_browser_agent_rings(self):
 		self.assertEqual(
-			sorted(a["name"] for a in get_the_call_attenders(self.owners, CALLER)), ["a@x.com", "b@x.com"]
+			sorted(a["name"] for a in get_the_call_attenders(self.owners, CALLER)),
+			["a@x.com", "b@x.com", "c@x.com"],
 		)
 
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value=None)
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=[])
-	def test_nobody_logged_in_means_voicemail(self, *_):
-		self.assertEqual(get_the_call_attenders(self.owners, CALLER), [])
+	def test_phone_agent_used_when_nobody_takes_calls_in_the_browser(self):
+		owners = {
+			"p@x.com": {"name": "p@x.com", "call_receiving_device": "Phone", "mobile_no": "+447700900000"}
+		}
+		self.assertEqual([a["name"] for a in get_the_call_attenders(owners, CALLER)], ["p@x.com"])
+
+	def test_no_agents_means_voicemail(self):
+		self.assertEqual(get_the_call_attenders({}, CALLER), [])
 
 
 class TestMissedCallTracking(FrappeTestCase):

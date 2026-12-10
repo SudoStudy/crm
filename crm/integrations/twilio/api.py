@@ -1,5 +1,4 @@
 import json
-from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -143,13 +142,16 @@ def update_voicemail_info(**kwargs):
 	task = get_missed_call_task(call_log)
 	if task:
 		seconds = frappe.utils.cint(args.RecordingDuration)
-		with as_system_user():
-			task = frappe.get_doc("CRM Task", task, for_update=True)
-			task.title = task.title.replace("Missed call", "Voicemail", 1)
-			task.description = (task.description or "") + _(
-				"<p>They left a {0} second voicemail: play it from the call log on this record.</p>"
-			).format(seconds)
-			task.save(ignore_permissions=True)
+		task = frappe.get_doc("CRM Task", task, for_update=True)
+		task.db_set(
+			{
+				"title": task.title.replace("Missed call", "Voicemail", 1),
+				"description": (task.description or "")
+				+ _(
+					"<p>They left a {0} second voicemail: play it from the call log on this record.</p>"
+				).format(seconds),
+			}
+		)
 	# Commit on purpose: Twilio webhook; the voicemail must be saved before we answer
 	frappe.db.commit()  # nosemgrep
 
@@ -190,22 +192,31 @@ def record_missed_call(call_sid):
 		frappe.log_error(title="Error while recording missed Twilio call")
 
 
-@contextmanager
-def as_system_user():
-	"""Twilio webhooks run as Guest, but creating or updating an assigned CRM Task (ToDo,
-	sharing, notifications) checks the session user's permissions. Do that work as
-	Administrator and switch back afterwards."""
-	user = frappe.session.user
-	frappe.set_user("Administrator")
-	try:
-		yield
-	finally:
-		frappe.set_user(user)
-
-
 def create_task_as_system(values):
-	with as_system_user():
-		return frappe.get_doc(values).insert(ignore_permissions=True)
+	"""Create the call-back task and assign it.
+
+	Twilio webhooks run as Guest, and CRM Task's own assignment (after_insert ->
+	frappe.desk.form.assign_to.add) checks the session user's permissions. So insert the task
+	unassigned and add the assignment ToDo directly; the ToDo notifies the assignee as usual.
+	"""
+	values = dict(values)
+	assignee = values.pop("assigned_to", None)
+	task = frappe.get_doc(values).insert(ignore_permissions=True)
+	if assignee:
+		frappe.get_doc(
+			{
+				"doctype": "ToDo",
+				"allocated_to": assignee,
+				"reference_type": task.doctype,
+				"reference_name": task.name,
+				"description": task.title,
+				"priority": task.priority,
+				"date": frappe.utils.getdate(task.due_date),
+				"assigned_by": "Administrator",
+			}
+		).insert(ignore_permissions=True)
+		task.db_set("assigned_to", assignee, update_modified=False)
+	return task
 
 
 def get_missed_call_task(call_log):

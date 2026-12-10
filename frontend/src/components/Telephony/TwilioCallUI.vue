@@ -389,19 +389,105 @@ function intitializeDevice(token) {
   addDeviceListeners()
 
   device.register()
+  keepRegistered()
+}
+
+// Incoming calls only reach browsers whose Twilio device is registered. Registration can drop
+// (sleeping laptop, lost network, background tab), so keep re-registering while the CRM is open.
+const REGISTRATION_CHECK_MS = 30 * 1000
+let registrationTimer = null
+let reregistering = false
+
+async function ensureRegistered() {
+  if (!device || reregistering || device.state === 'destroyed') return
+  if (device.state === 'registered' || device.state === 'registering') return
+  if (device.isBusy) return
+  reregistering = true
+  try {
+    const data = await call('crm.integrations.twilio.api.generate_access_token')
+    if (data?.token) device.updateToken(data.token)
+    await device.register()
+  } catch (err) {
+    log.value = 'Could not re-register for incoming calls: ' + err.message
+  } finally {
+    reregistering = false
+  }
+}
+
+function onVisibleOrOnline() {
+  if (document.visibilityState === 'visible') ensureRegistered()
+}
+
+function startRegistrationCheck() {
+  if (!registrationTimer) {
+    registrationTimer = setInterval(ensureRegistered, REGISTRATION_CHECK_MS)
+  }
+}
+
+function keepRegistered() {
+  document.addEventListener('visibilitychange', onVisibleOrOnline)
+  window.addEventListener('online', ensureRegistered)
+  window.addEventListener('focus', ensureRegistered)
+  document.addEventListener('click', askNotificationPermission, { once: true })
+}
+
+onUnmounted(() => {
+  clearInterval(registrationTimer)
+  document.removeEventListener('visibilitychange', onVisibleOrOnline)
+  window.removeEventListener('online', ensureRegistered)
+  window.removeEventListener('focus', ensureRegistered)
+  document.removeEventListener('click', askNotificationPermission)
+})
+
+// A browser notification so an incoming call is noticed when the CRM tab isn't in front.
+function askNotificationPermission() {
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission().catch(() => {})
+  }
+}
+
+let incomingNotification = null
+function notifyIncomingCall(from) {
+  if (!('Notification' in window) || Notification.permission !== 'granted')
+    return
+  if (document.visibilityState === 'visible' && document.hasFocus()) return
+  try {
+    incomingNotification = new Notification(__('Incoming call'), {
+      body: __('{0} is calling. Click to answer in the CRM.', [
+        from || __('Unknown number'),
+      ]),
+      tag: 'crm-incoming-call',
+      requireInteraction: true,
+    })
+    incomingNotification.onclick = () => {
+      window.focus()
+      incomingNotification?.close()
+    }
+  } catch {
+    incomingNotification = null
+  }
+}
+
+function closeIncomingNotification() {
+  incomingNotification?.close()
+  incomingNotification = null
 }
 
 function addDeviceListeners() {
   device.on('registered', () => {
     log.value = 'Ready to make and receive calls!'
+    // From the first successful registration on, check regularly that it hasn't dropped.
+    startRegistrationCheck()
   })
 
   device.on('unregistered', () => {
     log.value = 'Logged out'
+    setTimeout(ensureRegistered, 2000)
   })
 
   device.on('error', (error) => {
     log.value = 'Twilio.Device Error: ' + error.message
+    setTimeout(ensureRegistered, 5000)
   })
 
   device.on('incoming', handleIncomingCall)
@@ -428,12 +514,16 @@ function handleIncomingCall(call) {
 
   showCallPopup.value = true
   _call = call
+  notifyIncomingCall(call.parameters.From)
 
   _call.on('accept', (conn) => {
     console.log('conn', conn)
   })
 
   // add event listener to call object
+  call.on('accept', closeIncomingNotification)
+  call.on('cancel', closeIncomingNotification)
+  call.on('reject', closeIncomingNotification)
   call.on('cancel', handleDisconnectedIncomingCall)
   call.on('disconnect', handleDisconnectedIncomingCall)
   call.on('reject', handleDisconnectedIncomingCall)

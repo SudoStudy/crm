@@ -248,44 +248,24 @@ def get_active_loggedin_users(users):
 def get_the_call_attenders(owners, caller=None):
 	"""Everyone who should ring for an incoming call.
 
-	The lead/deal owner alone when they are logged in, otherwise every logged-in agent on the
-	number (their browsers ring together). An agent who takes calls on their phone is used on
-	their own, as before.
+	Every agent on the number who takes calls in the browser rings at once; whoever has the
+	CRM open gets the popup and the first to answer takes the call. Browsers that aren't open
+	simply don't ring, so we don't guess who is online. If nobody takes calls in the browser,
+	an agent who takes them on their phone is used instead.
 	"""
 	if not owners:
 		return []
-	current_loggedin_users = get_active_loggedin_users(list(owners.keys()))
-
-	if caller:
-		record_owner = get_record_owner_for_number(caller)
-		if (
-			record_owner in current_loggedin_users
-			and owners.get(record_owner, {}).get("call_receiving_device") != "Phone"
-		):
-			return [owners[record_owner]]
-
-	attenders = []
-	for name, details in owners.items():
-		if details["call_receiving_device"] == "Phone" and details.get("mobile_no"):
-			return [details]
-		if details["call_receiving_device"] == "Computer" and name in current_loggedin_users:
-			attenders.append(details)
-	return attenders
+	browsers = [d for d in owners.values() if d.get("call_receiving_device") == "Computer"]
+	if browsers:
+		return browsers
+	phones = [d for d in owners.values() if d.get("call_receiving_device") == "Phone" and d.get("mobile_no")]
+	return phones[:1]
 
 
 def get_the_call_attender(owners, caller=None):
 	"""Get attender details from list of owners"""
 	attenders = get_the_call_attenders(owners, caller)
 	return attenders[0] if attenders else None
-
-
-def get_record_owner_for_number(number):
-	"""Owner of the deal, or else the open lead, whose mobile number is `number`."""
-	if not number:
-		return None
-	return frappe.db.get_value("CRM Deal", {"mobile_no": number}, "deal_owner") or frappe.db.get_value(
-		"CRM Lead", {"mobile_no": number, "converted": False}, "lead_owner"
-	)
 
 
 class TwilioCallDetails:
