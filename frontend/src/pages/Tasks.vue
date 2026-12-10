@@ -220,7 +220,7 @@ import { useRouter } from 'vue-router'
 
 const { getFormattedPercent, getFormattedFloat, getFormattedCurrency } =
   getMeta('CRM Task')
-const { getUser } = usersStore()
+const { getUser, isManager } = usersStore()
 const { updateOnboardingStep } = useOnboarding('frappecrm')
 const { capture } = useTelemetry()
 
@@ -374,12 +374,18 @@ function createTask(column) {
 }
 
 function actions(name) {
-  return [
+  const options = [
     {
       label: __('Edit'),
       icon: 'edit-2',
       onClick: () => showTask(name),
     },
+  ]
+  // Sales Users can delete only tasks they created; the board rows don't carry the
+  // owner, so offer Delete here to managers and let others delete from the lead/deal.
+  if (!isManager()) return options
+  return [
+    ...options,
     {
       label: __('Delete'),
       icon: 'trash-2',
