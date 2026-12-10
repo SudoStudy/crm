@@ -99,8 +99,137 @@ def twilio_incoming_call_handler(**kwargs):
 		frappe.db.commit()
 		return Response(_call_failed_response().to_xml(), mimetype="text/xml")
 
-	resp = IncomingCall(args.From, args.To).process()
+	incoming = IncomingCall(args.From, args.To)
+	resp = incoming.process()
+	if incoming.goes_to_voicemail:
+		record_missed_call(args.CallSid)
 	return Response(resp.to_xml(), mimetype="text/xml")
+
+
+# Twilio posts the <Dial> result here (guest access, checked by AccountSid like the other webhooks).
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
+def handle_missed_call(**kwargs):
+	"""After ringing the agents: hang up if someone answered, otherwise take a voicemail."""
+	args = frappe._dict(kwargs)
+	twilio = validate_twilio_request(args)
+
+	resp = VoiceResponse()
+	if args.DialCallStatus == "completed":
+		resp.hangup()
+		return Response(resp.to_xml(), mimetype="text/xml")
+
+	record_missed_call(args.CallSid)
+	return Response(twilio.generate_voicemail_response().to_xml(), mimetype="text/xml")
+
+
+# Twilio posts the voicemail recording here once it is ready.
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True, methods=["POST"])  # nosemgrep
+def update_voicemail_info(**kwargs):
+	args = frappe._dict(kwargs)
+	validate_twilio_request(args)
+
+	call_sid = args.CallSid
+	if not (call_sid and frappe.db.exists("CRM Call Log", call_sid)):
+		frappe.throw(_("Call log not found"), frappe.DoesNotExistError)
+
+	call_log = frappe.get_doc("CRM Call Log", call_sid, for_update=True)
+	call_log.recording_url = args.RecordingUrl
+	call_log.status = "No Answer"
+	call_log.save(ignore_permissions=True)
+
+	task = get_missed_call_task(call_log)
+	if task:
+		seconds = frappe.utils.cint(args.RecordingDuration)
+		task = frappe.get_doc("CRM Task", task, for_update=True)
+		task.title = task.title.replace("Missed call", "Voicemail", 1)
+		task.description = (task.description or "") + _(
+			"<p>They left a {0} second voicemail: play it from the call log on this record.</p>"
+		).format(seconds)
+		task.save(ignore_permissions=True)
+	# Commit on purpose: Twilio webhook; the voicemail must be saved before we answer
+	frappe.db.commit()  # nosemgrep
+
+
+def record_missed_call(call_sid):
+	"""Mark the call as missed and give someone a task to call back (once per call)."""
+	if not (call_sid and frappe.db.exists("CRM Call Log", call_sid)):
+		return
+	try:
+		call_log = frappe.get_doc("CRM Call Log", call_sid, for_update=True)
+		call_log.status = "No Answer"
+		if not get_missed_call_task(call_log):
+			reference = get_call_reference(call_log)
+			assignee = get_missed_call_assignee(call_log, reference)
+			who = frappe.db.get_value(*reference, "organization") if reference else None
+			caller = call_log.get("from")
+			task = frappe.get_doc(
+				{
+					"doctype": "CRM Task",
+					"title": _("Missed call from {0}: call back").format(who or caller),
+					"description": _("<p>{0} called {1} at {2} and nobody answered.</p>").format(
+						caller, call_log.get("to"), frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M")
+					),
+					"assigned_to": assignee,
+					"due_date": frappe.utils.now_datetime(),
+					"priority": "High",
+					"status": "Todo",
+					"reference_doctype": reference[0] if reference else None,
+					"reference_docname": reference[1] if reference else None,
+				}
+			).insert(ignore_permissions=True)
+			call_log.link_with_reference_doc("CRM Task", task.name)
+		call_log.save(ignore_permissions=True)
+		# Commit on purpose: missed-call task must exist before the caller is sent to voicemail
+		frappe.db.commit()  # nosemgrep
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(title="Error while recording missed Twilio call")
+
+
+def get_missed_call_task(call_log):
+	for row in call_log.links or []:
+		if row.link_doctype == "CRM Task":
+			return row.link_name
+
+
+def get_call_reference(call_log):
+	"""(doctype, name) of the deal or lead the caller belongs to, if any."""
+	for doctype in ("CRM Deal", "CRM Lead"):
+		if call_log.get("reference_doctype") == doctype and call_log.get("reference_docname"):
+			return doctype, call_log.reference_docname
+		for row in call_log.links or []:
+			if row.link_doctype == doctype:
+				return doctype, row.link_name
+	return None
+
+
+def get_missed_call_assignee(call_log, reference):
+	"""Record owner, else the agent the call was routed to, else a sales manager on the number."""
+	if reference:
+		owner_field = "deal_owner" if reference[0] == "CRM Deal" else "lead_owner"
+		owner = frappe.db.get_value(*reference, owner_field)
+		if owner:
+			return owner
+	if call_log.get("receiver"):
+		return call_log.receiver
+
+	agents = frappe.get_all(
+		"CRM Telephony Agent",
+		filters={"twilio_number": call_log.get("to")},
+		pluck="user",
+		order_by="creation asc",
+	)
+	managers = set(
+		frappe.get_all(
+			"Has Role", filters={"role": "Sales Manager", "parent": ["in", agents or [""]]}, pluck="parent"
+		)
+	)
+	for agent in agents:
+		if agent in managers:
+			return agent
+	return agents[0] if agents else None
 
 
 def _call_failed_response():
@@ -119,7 +248,8 @@ def create_call_log(call_details: TwilioCallDetails):
 	link(contact_number, call_log)
 
 	call_log.save(ignore_permissions=True)
-	frappe.db.commit()
+	# Commit on purpose: webhook must persist the log before Twilio's next callback arrives
+	frappe.db.commit()  # nosemgrep
 	return call_log
 
 
@@ -161,11 +291,24 @@ def update_call_log(call_sid, status=None):
 		frappe.db.commit()
 
 
+# When several browsers ring, the legs nobody answered report busy/canceled/no-answer after the
+# call was already answered or marked missed; they must not overwrite that status.
+FINAL_CALL_STATUSES = ("In Progress", "Completed", "No Answer")
+UNANSWERED_LEG_STATUSES = ("busy", "canceled", "no-answer", "failed")
+
+
+def is_stale_leg_status(call_sid, leg_status):
+	if (leg_status or "").lower() not in UNANSWERED_LEG_STATUSES:
+		return False
+	return frappe.db.get_value("CRM Call Log", call_sid, "status") in FINAL_CALL_STATUSES
+
+
 def get_twilio_settings():
 	return frappe.get_single("CRM Twilio Settings")
 
 
-@frappe.whitelist(allow_guest=True)
+# Guest access reviewed: Twilio webhook, authenticated by validate_twilio_request().
+@frappe.whitelist(allow_guest=True)  # nosemgrep
 def update_recording_info(**kwargs):
 	args = frappe._dict(kwargs)
 	validate_twilio_request(args)
@@ -178,7 +321,8 @@ def update_recording_info(**kwargs):
 
 	try:
 		frappe.db.set_value("CRM Call Log", call_sid, "recording_url", recording_url)
-		frappe.db.commit()
+		# Commit on purpose: Twilio webhook (POST); keep the recording even if later steps fail
+		frappe.db.commit()  # nosemgrep
 	except Exception as exc:
 		frappe.log_error(title=_("Failed to capture Twilio recording"))
 		raise exc
@@ -198,7 +342,8 @@ def update_call_status_info(**kwargs):
 	# Always relay the status to the browser, even if saving the call log failed:
 	# the call UI only shows the in-call controls (keypad, mute, notes) after it
 	# receives "in-progress".
-	update_call_log(parent_call_sid, status=args.CallStatus)
+	if not is_stale_leg_status(parent_call_sid, args.CallStatus):
+		update_call_log(parent_call_sid, status=args.CallStatus)
 
 	call_info = {
 		"ParentCallSid": args.ParentCallSid,

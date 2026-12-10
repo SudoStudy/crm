@@ -8,6 +8,15 @@ from twilio.twiml.voice_response import Dial, VoiceResponse
 
 from .utils import get_public_url, merge_dicts
 
+RING_TIMEOUT_SECONDS = 25
+VOICEMAIL_MAX_SECONDS = 120
+VOICEMAIL_GREETING = (
+	"Thank you for calling SudoStudy. We can't take your call right now. "
+	"Please leave your name, your school and the best number to reach you after the tone, "
+	"and we'll call you back."
+)
+VOICEMAIL_THANKS = "Thank you. Goodbye."
+
 
 class Twilio:
 	"""Twilio connector over TwilioClient."""
@@ -73,11 +82,21 @@ class Twilio:
 		url_path = "/api/method/crm.integrations.twilio.api.update_call_status_info"
 		return get_public_url(url_path)
 
-	def generate_twilio_dial_response(self, from_number: str, to_number: str):
-		"""Generates voice call instructions to forward the call to agents Phone."""
+	def generate_twilio_dial_response(self, from_number: str, to_number: str, incoming: bool = False):
+		"""Generates voice call instructions to dial a phone number.
+
+		Used for outgoing calls and for forwarding incoming calls to an agent's phone. Only
+		incoming calls get a ring timeout and fall through to voicemail when unanswered.
+		"""
 		resp = VoiceResponse()
+		missed_call = (
+			{"timeout": RING_TIMEOUT_SECONDS, "action": self.get_missed_call_url(), "method": "POST"}
+			if incoming
+			else {}
+		)
 		dial = Dial(
 			caller_id=from_number,
+			**missed_call,
 			record=self.settings.record_calls,
 			recording_status_callback=self.get_recording_status_callback_url(),
 			recording_status_callback_event="completed",
@@ -95,21 +114,53 @@ class Twilio:
 		return self.twilio_client.calls(call_sid).fetch()
 
 	def generate_twilio_client_response(self, client, ring_tone="at"):
-		"""Generates voice call instructions to forward the call to agents computer."""
+		"""Generates voice call instructions to forward the call to agents computer.
+
+		`client` may be one identity or a list: every listed browser rings and the first to
+		answer takes the call. Unanswered calls fall through to the missed-call handler.
+		"""
+		clients = client if isinstance(client, list | tuple) else [client]
 		resp = VoiceResponse()
 		dial = Dial(
 			ring_tone=ring_tone,
+			timeout=RING_TIMEOUT_SECONDS,
+			action=self.get_missed_call_url(),
+			method="POST",
 			record=self.settings.record_calls,
 			recording_status_callback=self.get_recording_status_callback_url(),
 			recording_status_callback_event="completed",
 		)
-		dial.client(
-			client,
-			status_callback_event="initiated ringing answered completed",
-			status_callback=self.get_update_call_status_callback_url(),
-			status_callback_method="POST",
-		)
+		for identity in clients:
+			dial.client(
+				identity,
+				status_callback_event="initiated ringing answered completed",
+				status_callback=self.get_update_call_status_callback_url(),
+				status_callback_method="POST",
+			)
 		resp.append(dial)
+		return resp
+
+	def get_missed_call_url(self):
+		return get_public_url("/api/method/crm.integrations.twilio.api.handle_missed_call")
+
+	def get_voicemail_url(self):
+		return get_public_url("/api/method/crm.integrations.twilio.api.update_voicemail_info")
+
+	def generate_voicemail_response(self):
+		"""Ask the caller to leave a message and record it."""
+		resp = VoiceResponse()
+		resp.say(VOICEMAIL_GREETING)
+		resp.record(
+			max_length=VOICEMAIL_MAX_SECONDS,
+			timeout=5,
+			play_beep=True,
+			trim="trim-silence",
+			recording_status_callback=self.get_voicemail_url(),
+			recording_status_callback_event="completed",
+			recording_status_callback_method="POST",
+		)
+		resp.say(VOICEMAIL_THANKS)
+		resp.hangup()
 		return resp
 
 	@classmethod
@@ -129,25 +180,30 @@ class IncomingCall:
 		self.from_number = from_number
 		self.to_number = to_number
 		self.meta = meta
+		self.goes_to_voicemail = False
 
 	def process(self):
 		"""Process the incoming call
-		* Figure out who is going to pick the call (call attender)
-		* Check call attender settings and forward the call to Phone
+		* Figure out who is going to pick the call (call attenders)
+		* Forward the call to their phone or ring their browsers
+		* Nobody available: take a voicemail
 		"""
 		twilio = Twilio.connect()
 		owners = get_twilio_number_owners(self.to_number)
-		attender = get_the_call_attender(owners, self.from_number)
+		attenders = get_the_call_attenders(owners, self.from_number)
 
-		if not attender:
-			resp = VoiceResponse()
-			resp.say(_("Agent is unavailable to take the call, please call after some time."))
-			return resp
+		if not attenders:
+			self.goes_to_voicemail = True
+			return twilio.generate_voicemail_response()
 
-		if attender["call_receiving_device"] == "Phone":
-			return twilio.generate_twilio_dial_response(self.from_number, attender["mobile_no"])
-		else:
-			return twilio.generate_twilio_client_response(twilio.safe_identity(attender["name"]))
+		first = attenders[0]
+		if first["call_receiving_device"] == "Phone":
+			return twilio.generate_twilio_dial_response(self.from_number, first["mobile_no"], incoming=True)
+
+		browsers = [
+			twilio.safe_identity(a["name"]) for a in attenders if a["call_receiving_device"] == "Computer"
+		]
+		return twilio.generate_twilio_client_response(browsers)
 
 
 def get_twilio_number_owners(phone_number):
@@ -189,27 +245,47 @@ def get_active_loggedin_users(users):
 	return [row[0] for row in set(rows)]
 
 
-def get_the_call_attender(owners, caller=None):
-	"""Get attender details from list of owners"""
+def get_the_call_attenders(owners, caller=None):
+	"""Everyone who should ring for an incoming call.
+
+	The lead/deal owner alone when they are logged in, otherwise every logged-in agent on the
+	number (their browsers ring together). An agent who takes calls on their phone is used on
+	their own, as before.
+	"""
 	if not owners:
-		return
+		return []
 	current_loggedin_users = get_active_loggedin_users(list(owners.keys()))
 
-	if len(current_loggedin_users) > 1 and caller:
-		deal_owner = frappe.db.get_value("CRM Deal", {"mobile_no": caller}, "deal_owner")
-		if not deal_owner:
-			deal_owner = frappe.db.get_value(
-				"CRM Lead", {"mobile_no": caller, "converted": False}, "lead_owner"
-			)
-		for user in current_loggedin_users:
-			if user == deal_owner:
-				current_loggedin_users = [user]
-
-	for name, details in owners.items():
-		if (details["call_receiving_device"] == "Phone" and details["mobile_no"]) or (
-			details["call_receiving_device"] == "Computer" and name in current_loggedin_users
+	if caller:
+		record_owner = get_record_owner_for_number(caller)
+		if (
+			record_owner in current_loggedin_users
+			and owners.get(record_owner, {}).get("call_receiving_device") != "Phone"
 		):
-			return details
+			return [owners[record_owner]]
+
+	attenders = []
+	for name, details in owners.items():
+		if details["call_receiving_device"] == "Phone" and details.get("mobile_no"):
+			return [details]
+		if details["call_receiving_device"] == "Computer" and name in current_loggedin_users:
+			attenders.append(details)
+	return attenders
+
+
+def get_the_call_attender(owners, caller=None):
+	"""Get attender details from list of owners"""
+	attenders = get_the_call_attenders(owners, caller)
+	return attenders[0] if attenders else None
+
+
+def get_record_owner_for_number(number):
+	"""Owner of the deal, or else the open lead, whose mobile number is `number`."""
+	if not number:
+		return None
+	return frappe.db.get_value("CRM Deal", {"mobile_no": number}, "deal_owner") or frappe.db.get_value(
+		"CRM Lead", {"mobile_no": number, "converted": False}, "lead_owner"
+	)
 
 
 class TwilioCallDetails:
