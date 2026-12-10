@@ -8,6 +8,22 @@
       </Breadcrumbs>
     </template>
     <template v-if="!errorTitle" #right-header>
+      <div v-if="recordNavigation.inList" class="flex items-center gap-1">
+        <Tooltip :text="__('Previous lead')">
+          <Button
+            icon="chevron-left"
+            :disabled="!recordNavigation.previous"
+            @click="openLead(recordNavigation.previous)"
+          />
+        </Tooltip>
+        <Tooltip :text="__('Next lead')">
+          <Button
+            icon="chevron-right"
+            :disabled="!recordNavigation.next"
+            @click="openLead(recordNavigation.next)"
+          />
+        </Tooltip>
+      </div>
       <CustomActions
         v-if="document._actions?.length"
         :actions="document._actions"
@@ -303,6 +319,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useActiveTabManager } from '@/composables/useActiveTabManager'
 import { useUnsavedChangesWarning } from '@/composables/useUnsavedChangesWarning'
 import { useVisitedRecords } from '@/composables/useVisitedRecords'
+import { useRecordNavigation } from '@/composables/useRecordNavigation'
 
 const { brand } = getSettings()
 const { $dialog, $socket, makeCall } = globalStore()
@@ -315,6 +332,14 @@ const router = useRouter()
 const props = defineProps({
   leadId: { type: String, required: true },
 })
+
+// Previous/next lead in the list the user came from
+const recordNavigation = useRecordNavigation('CRM Lead', props.leadId)
+
+function openLead(name) {
+  if (!name) return
+  router.push({ name: 'Lead', params: { leadId: name }, query: route.query })
+}
 
 const reload = ref(false)
 const activities = ref(null)

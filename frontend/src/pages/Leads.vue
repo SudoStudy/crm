@@ -285,6 +285,7 @@ import KanbanView from '@/components/Kanban/KanbanView.vue'
 import LeadModal from '@/components/Modals/LeadModal.vue'
 import ViewControls from '@/components/ViewControls.vue'
 import { useDoctypeModal } from '@/composables/doctypeModal'
+import { saveRecordOrder } from '@/composables/useRecordNavigation'
 import { getMeta } from '@/stores/meta'
 import { globalStore } from '@/stores/global'
 import { usersStore } from '@/stores/users'
@@ -296,7 +297,7 @@ import { timestampCell } from '@/composables/useTimelinePreferences'
 import { useOnboarding, useTelemetry } from 'frappe-ui/frappe'
 import { Avatar, Tooltip, Dropdown } from 'frappe-ui'
 import { useRoute } from 'vue-router'
-import { ref, computed, reactive, h } from 'vue'
+import { ref, computed, reactive, h, watch } from 'vue'
 
 const { getFormattedPercent, getFormattedFloat, getFormattedCurrency } =
   getMeta('CRM Lead')
@@ -351,6 +352,15 @@ const rows = computed(() => {
   } else {
     return parseRows(leads.value?.data.data, leads.value.data.columns)
   }
+})
+
+// Remember the visible order so the lead page can step to the previous/next lead
+watch(rows, (value) => {
+  const names =
+    leads.value?.data?.view_type === 'group_by'
+      ? value.flatMap((group) => (group.rows || []).map((row) => row.name))
+      : value.map((row) => row.name)
+  if (names.length) saveRecordOrder('CRM Lead', names)
 })
 
 const columns = computed(() => {
