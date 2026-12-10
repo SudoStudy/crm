@@ -491,6 +491,7 @@ def get_linked_tasks(name: str):
 			"due_date",
 			"priority",
 			"status",
+			"owner",
 			"modified",
 			"creation",
 		],

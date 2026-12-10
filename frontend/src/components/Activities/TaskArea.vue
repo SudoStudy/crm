@@ -50,6 +50,7 @@
             </Button>
           </Dropdown>
           <Dropdown
+            v-if="task.owner === getUser().name || isManager()"
             :options="[
               {
                 label: __('Delete'),
@@ -106,6 +107,6 @@ defineProps({
   modalRef: { type: Object, default: () => ({}) },
 })
 
-const { getUser } = usersStore()
+const { getUser, isManager } = usersStore()
 const { $dialog } = globalStore()
 </script>

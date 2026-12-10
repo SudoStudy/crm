@@ -7,6 +7,7 @@
         {{ note.title }}
       </div>
       <Dropdown
+        v-if="canDelete"
         :options="[
           {
             label: __('Delete'),
@@ -54,16 +55,22 @@
 import UserAvatar from '@/components/UserAvatar.vue'
 import TimelineTimestamp from '@/components/Activities/TimelineTimestamp.vue'
 import { Dropdown, call, toast } from 'frappe-ui'
+import { computed } from 'vue'
 import { usersStore } from '@/stores/users'
 import { sanitizeHTML } from '@/utils'
 
-defineProps({
+const props = defineProps({
   note: { type: Object, default: () => ({}) },
 })
 
 const notes = defineModel({ type: Object })
 
-const { getUser } = usersStore()
+const { getUser, isManager } = usersStore()
+
+// Sales Users may delete only notes they created
+const canDelete = computed(
+  () => props.note.owner === getUser().name || isManager(),
+)
 
 async function deleteNote(name) {
   await toast.promise(
