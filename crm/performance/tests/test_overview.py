@@ -12,11 +12,12 @@ import sqlite3
 import sys
 import types
 import unittest
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import Mock, patch
 
 from crm.performance.overview import (
+	_day,
 	activity_metrics,
 	bucket_keys,
 	bucket_start,
@@ -347,6 +348,19 @@ with patch.dict(sys.modules, {"frappe": fake}):
 	)
 	api = importlib.util.module_from_spec(spec)
 	spec.loader.exec_module(api)
+
+
+class DayTests(unittest.TestCase):
+	def test_datetime_rows_become_plain_dates(self):
+		day = _day(datetime(2026, 12, 9, 14, 30))
+		self.assertIs(type(day), date)
+		self.assertEqual(day, date(2026, 12, 9))
+		self.assertTrue(date(2026, 12, 1) <= day <= date(2026, 12, 10))
+
+	def test_dates_and_strings(self):
+		self.assertEqual(_day(date(2026, 12, 9)), date(2026, 12, 9))
+		self.assertEqual(_day("2026-12-09 08:00:00"), date(2026, 12, 9))
+		self.assertIsNone(_day(None))
 
 
 class EndpointScopeTests(unittest.TestCase):
