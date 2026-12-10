@@ -237,15 +237,14 @@ def get_call_reference(call_log):
 
 
 def get_missed_call_assignee(call_log, reference):
-	"""Record owner, else the agent the call was routed to, else a sales manager on the number."""
+	"""Record owner, else a sales manager on the number, else the first agent on it.
+
+	Not `call_log.receiver`: every browser rings, so that is just whichever agent was listed first."""
 	if reference:
 		owner_field = "deal_owner" if reference[0] == "CRM Deal" else "lead_owner"
 		owner = frappe.db.get_value(*reference, owner_field)
 		if owner:
 			return owner
-	if call_log.get("receiver"):
-		return call_log.receiver
-
 	agents = frappe.get_all(
 		"CRM Telephony Agent",
 		filters={"twilio_number": call_log.get("to")},

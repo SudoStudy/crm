@@ -188,6 +188,8 @@ class TestMissedCallTracking(FrappeTestCase):
 
 	def test_unknown_caller_goes_to_an_agent_on_the_number(self):
 		self.call.links = []
+		# `receiver` is just the first browser that rang; it must not decide the assignee.
+		self.call.receiver = "Administrator"
 		self.call.save(ignore_permissions=True)
 		if frappe.db.exists("CRM Telephony Agent", self.owner):
 			self.agent_backup = (frappe.db.get_value("CRM Telephony Agent", self.owner, "twilio_number"),)

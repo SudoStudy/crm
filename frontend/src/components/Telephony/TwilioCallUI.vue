@@ -405,7 +405,9 @@ async function ensureRegistered() {
   reregistering = true
   try {
     const data = await call('crm.integrations.twilio.api.generate_access_token')
-    if (data?.token) device.updateToken(data.token)
+    // No token means this user can't take calls (e.g. no Twilio number): don't keep retrying.
+    if (!data?.token) return
+    device.updateToken(data.token)
     await device.register()
   } catch (err) {
     log.value = 'Could not re-register for incoming calls: ' + err.message
@@ -487,7 +489,7 @@ function addDeviceListeners() {
 
   device.on('error', (error) => {
     log.value = 'Twilio.Device Error: ' + error.message
-    setTimeout(ensureRegistered, 5000)
+    setTimeout(ensureRegistered, 30000)
   })
 
   device.on('incoming', handleIncomingCall)
