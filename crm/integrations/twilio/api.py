@@ -143,11 +143,15 @@ def update_voicemail_info(**kwargs):
 	if task:
 		seconds = frappe.utils.cint(args.RecordingDuration)
 		task = frappe.get_doc("CRM Task", task, for_update=True)
-		task.title = task.title.replace("Missed call", "Voicemail", 1)
-		task.description = (task.description or "") + _(
-			"<p>They left a {0} second voicemail: play it from the call log on this record.</p>"
-		).format(seconds)
-		task.save(ignore_permissions=True)
+		task.db_set(
+			{
+				"title": task.title.replace("Missed call", "Voicemail", 1),
+				"description": (task.description or "")
+				+ _(
+					"<p>They left a {0} second voicemail: play it from the call log on this record.</p>"
+				).format(seconds),
+			}
+		)
 	# Commit on purpose: Twilio webhook; the voicemail must be saved before we answer
 	frappe.db.commit()  # nosemgrep
 
@@ -164,7 +168,7 @@ def record_missed_call(call_sid):
 			assignee = get_missed_call_assignee(call_log, reference)
 			who = frappe.db.get_value(*reference, "organization") if reference else None
 			caller = call_log.get("from")
-			task = frappe.get_doc(
+			task = create_task_as_system(
 				{
 					"doctype": "CRM Task",
 					"title": _("Missed call from {0}: call back").format(who or caller),
@@ -178,7 +182,7 @@ def record_missed_call(call_sid):
 					"reference_doctype": reference[0] if reference else None,
 					"reference_docname": reference[1] if reference else None,
 				}
-			).insert(ignore_permissions=True)
+			)
 			call_log.link_with_reference_doc("CRM Task", task.name)
 		call_log.save(ignore_permissions=True)
 		# Commit on purpose: missed-call task must exist before the caller is sent to voicemail
@@ -186,6 +190,33 @@ def record_missed_call(call_sid):
 	except Exception:
 		frappe.db.rollback()
 		frappe.log_error(title="Error while recording missed Twilio call")
+
+
+def create_task_as_system(values):
+	"""Create the call-back task and assign it.
+
+	Twilio webhooks run as Guest, and CRM Task's own assignment (after_insert ->
+	frappe.desk.form.assign_to.add) checks the session user's permissions. So insert the task
+	unassigned and add the assignment ToDo directly; the ToDo notifies the assignee as usual.
+	"""
+	values = dict(values)
+	assignee = values.pop("assigned_to", None)
+	task = frappe.get_doc(values).insert(ignore_permissions=True)
+	if assignee:
+		frappe.get_doc(
+			{
+				"doctype": "ToDo",
+				"allocated_to": assignee,
+				"reference_type": task.doctype,
+				"reference_name": task.name,
+				"description": task.title,
+				"priority": task.priority,
+				"date": frappe.utils.getdate(task.due_date),
+				"assigned_by": "Administrator",
+			}
+		).insert(ignore_permissions=True)
+		task.db_set("assigned_to", assignee, update_modified=False)
+	return task
 
 
 def get_missed_call_task(call_log):
@@ -206,15 +237,14 @@ def get_call_reference(call_log):
 
 
 def get_missed_call_assignee(call_log, reference):
-	"""Record owner, else the agent the call was routed to, else a sales manager on the number."""
+	"""Record owner, else a sales manager on the number, else the first agent on it.
+
+	Not `call_log.receiver`: every browser rings, so that is just whichever agent was listed first."""
 	if reference:
 		owner_field = "deal_owner" if reference[0] == "CRM Deal" else "lead_owner"
 		owner = frappe.db.get_value(*reference, owner_field)
 		if owner:
 			return owner
-	if call_log.get("receiver"):
-		return call_log.receiver
-
 	agents = frappe.get_all(
 		"CRM Telephony Agent",
 		filters={"twilio_number": call_log.get("to")},

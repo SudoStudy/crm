@@ -56,22 +56,20 @@ OWNERS = {
 class TestCallAttenders(FrappeTestCase):
 	owners = OWNERS
 
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value="b@x.com")
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=["a@x.com", "b@x.com"])
-	def test_logged_in_record_owner_rings_alone(self, *_):
-		self.assertEqual([a["name"] for a in get_the_call_attenders(self.owners, CALLER)], ["b@x.com"])
-
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value="c@x.com")
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=["a@x.com", "b@x.com"])
-	def test_otherwise_every_logged_in_agent_rings(self, *_):
+	def test_every_browser_agent_rings(self):
 		self.assertEqual(
-			sorted(a["name"] for a in get_the_call_attenders(self.owners, CALLER)), ["a@x.com", "b@x.com"]
+			sorted(a["name"] for a in get_the_call_attenders(self.owners, CALLER)),
+			["a@x.com", "b@x.com", "c@x.com"],
 		)
 
-	@patch.object(twilio_handler, "get_record_owner_for_number", return_value=None)
-	@patch.object(twilio_handler, "get_active_loggedin_users", return_value=[])
-	def test_nobody_logged_in_means_voicemail(self, *_):
-		self.assertEqual(get_the_call_attenders(self.owners, CALLER), [])
+	def test_phone_agent_used_when_nobody_takes_calls_in_the_browser(self):
+		owners = {
+			"p@x.com": {"name": "p@x.com", "call_receiving_device": "Phone", "mobile_no": "+447700900000"}
+		}
+		self.assertEqual([a["name"] for a in get_the_call_attenders(owners, CALLER)], ["p@x.com"])
+
+	def test_no_agents_means_voicemail(self):
+		self.assertEqual(get_the_call_attenders({}, CALLER), [])
 
 
 class TestMissedCallTracking(FrappeTestCase):
@@ -149,6 +147,28 @@ class TestMissedCallTracking(FrappeTestCase):
 		self.assertIn("Missed Call Academy", tasks[0].title)
 		self.assertEqual(frappe.db.get_value("CRM Call Log", self.sid, "status"), "No Answer")
 
+	def test_missed_call_from_twilio_runs_as_guest(self):
+		# Twilio webhooks have no logged-in user; assigning the task must still work.
+		frappe.set_user("Guest")
+		try:
+			self.missed()
+			with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
+				api.update_voicemail_info(
+					AccountSid=ACCOUNT, CallSid=self.sid, RecordingUrl="https://x/REg", RecordingDuration="5"
+				)
+		finally:
+			frappe.set_user("Administrator")
+		tasks = self.tasks()
+		self.assertEqual(len(tasks), 1)
+		self.assertTrue(
+			frappe.db.exists(
+				"ToDo",
+				{"reference_type": "CRM Task", "reference_name": tasks[0].name, "allocated_to": self.owner},
+			)
+		)
+		self.assertTrue(self.tasks()[0].title.startswith("Voicemail"))
+		self.assertEqual(frappe.session.user, "Administrator")
+
 	def test_voicemail_is_attached_to_call_log_and_task(self):
 		self.missed()
 		with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
@@ -168,6 +188,8 @@ class TestMissedCallTracking(FrappeTestCase):
 
 	def test_unknown_caller_goes_to_an_agent_on_the_number(self):
 		self.call.links = []
+		# `receiver` is just the first browser that rang; it must not decide the assignee.
+		self.call.receiver = "Administrator"
 		self.call.save(ignore_permissions=True)
 		if frappe.db.exists("CRM Telephony Agent", self.owner):
 			self.agent_backup = (frappe.db.get_value("CRM Telephony Agent", self.owner, "twilio_number"),)
