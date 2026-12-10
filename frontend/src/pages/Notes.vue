@@ -39,6 +39,7 @@
             {{ note.title }}
           </div>
           <Dropdown
+            v-if="note.owner === getUser().name || isManager()"
             :options="[
               {
                 label: __('Delete'),
@@ -106,7 +107,7 @@ import { useOnboarding, useTelemetry } from 'frappe-ui/frappe'
 import { call, Dropdown, Tooltip, ListFooter } from 'frappe-ui'
 import { ref, watch } from 'vue'
 
-const { getUser } = usersStore()
+const { getUser, isManager } = usersStore()
 const { updateOnboardingStep } = useOnboarding('frappecrm')
 const { capture } = useTelemetry()
 

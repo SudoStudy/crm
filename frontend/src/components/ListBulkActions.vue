@@ -35,6 +35,7 @@ import EditValueModal from '@/components/Modals/EditValueModal.vue'
 import AssignmentModal from '@/components/Modals/AssignmentModal.vue'
 import { setupListCustomizations } from '@/utils'
 import { globalStore } from '@/stores/global'
+import { usersStore } from '@/stores/users'
 import { useTelemetry } from 'frappe-ui/frappe'
 import { call, toast } from 'frappe-ui'
 import { ref, onMounted } from 'vue'
@@ -57,6 +58,7 @@ const list = defineModel({ type: Object })
 const router = useRouter()
 
 const { $dialog, $socket } = globalStore()
+const { isManager } = usersStore()
 const { capture } = useTelemetry()
 
 const showEditModal = ref(false)
@@ -172,7 +174,8 @@ function bulkActions(selections, unselectAll) {
     })
   }
 
-  if (!props.options.hideDelete) {
+  // Sales Users have no delete permission on these doctypes; don't offer a button that fails.
+  if (!props.options.hideDelete && isManager()) {
     actions.push({
       label: __('Delete'),
       onClick: () => deleteValues(selections, unselectAll),
