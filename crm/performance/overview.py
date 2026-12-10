@@ -29,7 +29,7 @@ Metric definitions (also shown as tooltips in the UI):
 """
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from email.utils import parseaddr
 
 GRANULARITIES = ("day", "week", "month")
@@ -94,6 +94,9 @@ def _empty():
 def _day(value):
 	if value is None:
 		return None
+	# MariaDB returns datetime for some columns; datetime is a date subclass but can't be compared to one.
+	if isinstance(value, datetime):
+		return value.date()
 	if isinstance(value, date):
 		return value
 	return date.fromisoformat(str(value)[:10])
