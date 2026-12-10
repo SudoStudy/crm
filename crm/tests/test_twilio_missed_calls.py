@@ -149,6 +149,28 @@ class TestMissedCallTracking(FrappeTestCase):
 		self.assertIn("Missed Call Academy", tasks[0].title)
 		self.assertEqual(frappe.db.get_value("CRM Call Log", self.sid, "status"), "No Answer")
 
+	def test_missed_call_from_twilio_runs_as_guest(self):
+		# Twilio webhooks have no logged-in user; assigning the task must still work.
+		frappe.set_user("Guest")
+		try:
+			self.missed()
+			with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
+				api.update_voicemail_info(
+					AccountSid=ACCOUNT, CallSid=self.sid, RecordingUrl="https://x/REg", RecordingDuration="5"
+				)
+		finally:
+			frappe.set_user("Administrator")
+		tasks = self.tasks()
+		self.assertEqual(len(tasks), 1)
+		self.assertTrue(
+			frappe.db.exists(
+				"ToDo",
+				{"reference_type": "CRM Task", "reference_name": tasks[0].name, "allocated_to": self.owner},
+			)
+		)
+		self.assertTrue(self.tasks()[0].title.startswith("Voicemail"))
+		self.assertEqual(frappe.session.user, "Administrator")
+
 	def test_voicemail_is_attached_to_call_log_and_task(self):
 		self.missed()
 		with patch.object(api, "validate_twilio_request", return_value=fake_twilio()):
