@@ -3,7 +3,7 @@ import { call } from 'frappe-ui'
 
 /**
  * Loads aggregate activity metrics for the Overview Activity tab.
- * ``params`` is a getter returning {from, to, granularity, rep} or null while
+ * ``params`` is a getter returning {from, to, granularity, rep, hours} or null while
  * the tab is hidden or access is still loading. Late responses are discarded.
  */
 export function useActivityOverview(params) {
@@ -25,6 +25,7 @@ export function useActivityOverview(params) {
         to_date: value.to,
         granularity: value.granularity,
         salesperson: value.rep,
+        ...(value.hours ? { hours: value.hours } : {}),
       })
       if (current === request) metrics.value = data
     } catch (err) {
@@ -41,7 +42,13 @@ export function useActivityOverview(params) {
     () => {
       const value = params()
       return value
-        ? [value.from, value.to, value.granularity, value.rep].join('|')
+        ? [
+            value.from,
+            value.to,
+            value.granularity,
+            value.rep,
+            value.hours,
+          ].join('|')
         : null
     },
     (key) => {
