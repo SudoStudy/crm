@@ -115,6 +115,54 @@ class CallCostTests(unittest.TestCase):
 		):
 			self.assertEqual(call_costs.calculate_cost([leg("parent"), unpriced])["status"], "Partial")
 
+	def test_call_nobody_answered_is_a_complete_zero_cost(self):
+		legs = [
+			leg("parent", None, status="no-answer", duration="0"),
+			leg("browser", None, status="no-answer", duration="0"),
+		]
+		result = call_costs.calculate_cost(legs)
+		self.assertEqual(
+			(result["status"], result["amount"], result["currency"]), ("Complete", Decimal(0), "USD")
+		)
+		stored = {
+			"telephony_medium": "Twilio",
+			"type": "Incoming",
+			"id": "CA" + "e" * 32,
+			"voice_cost_status": "Complete",
+			"voice_cost_amount": 0,
+			"voice_cost_currency": "USD",
+		}
+		self.assertEqual(call_costs.get_call_cost(stored)["amount"], 0.0)
+
+	def test_one_failing_call_does_not_lose_the_batch(self):
+		rows = [
+			{"name": f"log{i}", "id": "CA" + f"{i:032x}", "type": "Incoming", "telephony_medium": "Twilio"}
+			for i in range(3)
+		]
+		twilio = types.ModuleType("crm.integrations.twilio.twilio_handler")
+		twilio.Twilio = Mock()
+		seen = []
+
+		def reconcile(call, client):
+			seen.append(call["name"])
+			if call["name"] == "log1":
+				raise RuntimeError("database hiccup")
+
+		with (
+			patch.object(call_costs, "frappe", fake),
+			patch.object(call_costs, "reconcile_call", side_effect=reconcile),
+			patch.dict(sys.modules, {"crm.integrations.twilio.twilio_handler": twilio}),
+		):
+			fake.db.reset_mock()
+			fake.log_error = Mock()
+			fake.db.get_single_value.return_value = True
+			fake.get_all.return_value = rows
+			call_costs.reconcile_pending_costs()
+			self.assertEqual(seen, ["log0", "log1", "log2"])
+			self.assertEqual(fake.db.rollback.call_count, 1)
+			self.assertGreaterEqual(fake.db.commit.call_count, 3)
+			self.assertNotIn("hiccup", str(fake.log_error.call_args))
+
 	def test_unknown_cost_is_written_as_zero_never_null(self):
 		call = {
 			"name": "log",

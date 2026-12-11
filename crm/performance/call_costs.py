@@ -93,7 +93,10 @@ def calculate_cost(legs, discovery_complete=True):
 	for leg in unique.values():
 		currency = str(_get(leg, "price_unit") or "").upper()
 		if _get(leg, "price") is None and _never_connected(leg):
-			# Twilio does not bill legs that never connected, and never prices them.
+			# Twilio does not bill legs that never connected, and never prices them;
+			# their price_unit still says which currency the free leg is in.
+			if currency:
+				currencies.add(currency)
 			priced += 1
 			continue
 		try:
@@ -234,6 +237,8 @@ def reconcile_pending_costs():
 				update_modified=False,
 			)
 	rows = eligible
+	# Keep the rotation of excluded rows even if a provider call fails below.
+	frappe.db.commit()  # nosemgrep
 	if not rows:
 		return
 	from crm.integrations.twilio.twilio_handler import Twilio
@@ -242,8 +247,16 @@ def reconcile_pending_costs():
 		client = Twilio.get_twilio_client()
 	except Exception:
 		return
+	# Save each call on its own: one bad row must not roll back the rest of the batch.
 	for call in rows:
-		reconcile_call(call, client)
+		try:
+			reconcile_call(call, client)
+			# Scheduler job: keep each finished call even if a later one fails.
+			frappe.db.commit()  # nosemgrep
+		except Exception:
+			frappe.db.rollback()
+			# Title only: provider exceptions can carry payloads, URLs or tokens.
+			frappe.log_error(title="Twilio call cost reconciliation failed")
 
 
 def get_call_cost(call):
