@@ -1,8 +1,14 @@
 """Stored platform voice charges; no rental, recording, storage or account scans.
 
-A null browser-parent price is NOT evidence of zero. Even with billed child legs
-the call remains Partial and its known amount is reported separately from complete
-totals. Retry it rather than inventing a free parent-leg billing rule.
+Covers outgoing browser calls placed by CRM users and incoming calls to the CRM's
+numbers (the inbound leg plus every browser leg that rang).
+
+A null price on a leg that connected is NOT evidence of zero: the call stays Partial
+until Twilio prices it. Legs that never connected (no-answer, busy, canceled, failed
+with no duration) are not billed by Twilio and never get a price; they count as zero.
+
+``voice_cost_amount`` is a NOT NULL currency column, so "unknown" is stored as 0 and
+only ever read together with a Complete/Partial status.
 """
 
 import re
@@ -13,6 +19,7 @@ import frappe
 MAX_CHILD_LEGS = 25
 BATCH_SIZE = 50
 TERMINAL = {"completed", "busy", "failed", "no-answer", "canceled"}
+UNCONNECTED = {"busy", "failed", "no-answer", "canceled"}
 COST_FIELDS = (
 	"voice_cost_status",
 	"voice_cost_amount",
@@ -29,12 +36,29 @@ def _get(row, key, default=None):
 
 
 def is_platform_call(call):
-	return bool(
-		_get(call, "telephony_medium") == "Twilio"
-		and _get(call, "type") == "Outgoing"
-		and _get(call, "caller")
-		and re.fullmatch(r"CA[0-9a-fA-F]{32}", _get(call, "id") or "")
-	)
+	if _get(call, "telephony_medium") != "Twilio":
+		return False
+	if not re.fullmatch(r"CA[0-9a-fA-F]{32}", _get(call, "id") or ""):
+		return False
+	if _get(call, "type") == "Incoming":
+		return True
+	return bool(_get(call, "type") == "Outgoing" and _get(call, "caller"))
+
+
+def is_eligible(call):
+	"""Incoming calls hit our number whoever answers; outgoing ones must be a CRM user's."""
+	if not is_platform_call(call):
+		return False
+	return _get(call, "type") == "Incoming" or is_crm_caller(_get(call, "caller"))
+
+
+def _never_connected(leg):
+	duration = _get(leg, "duration")
+	try:
+		seconds = int(duration or 0)
+	except (TypeError, ValueError):
+		return False
+	return _get(leg, "status") in UNCONNECTED and seconds == 0
 
 
 def is_crm_caller(caller):
@@ -68,6 +92,10 @@ def calculate_cost(legs, discovery_complete=True):
 	amount, currencies, pending, priced = Decimal(0), set(), 0, 0
 	for leg in unique.values():
 		currency = str(_get(leg, "price_unit") or "").upper()
+		if _get(leg, "price") is None and _never_connected(leg):
+			# Twilio does not bill legs that never connected, and never prices them.
+			priced += 1
+			continue
 		try:
 			price = Decimal(str(_get(leg, "price")))
 			valid = price.is_finite() and bool(currency) and _get(leg, "status") in TERMINAL
@@ -124,14 +152,15 @@ def fetch_cost(client, sid, caller=None):
 
 
 def reconcile_call(call, client, now=None):
-	if not is_platform_call(call) or not is_crm_caller(_get(call, "caller")):
+	if not is_eligible(call):
 		return {"status": "Excluded"}
 	if now is None:
 		from frappe.utils import now_datetime
 
 		now = now_datetime()
 	try:
-		result = fetch_cost(client, _get(call, "id"), caller=_get(call, "caller"))
+		caller = _get(call, "caller") if _get(call, "type") == "Outgoing" else None
+		result = fetch_cost(client, _get(call, "id"), caller=caller)
 		error = None
 	except Exception:
 		# Never log SDK exceptions: they can include provider payloads/URLs/tokens.
@@ -160,7 +189,8 @@ def reconcile_call(call, client, now=None):
 			}
 	values = {
 		"voice_cost_status": result["status"],
-		"voice_cost_amount": result["amount"],
+		# NOT NULL column: unknown is 0, and only Complete/Partial amounts are ever read.
+		"voice_cost_amount": result["amount"] if result["amount"] is not None else 0,
 		"voice_cost_currency": result["currency"],
 		"voice_cost_leg_count": result["leg_count"],
 		"voice_cost_pending_legs": result["pending_legs"],
@@ -179,8 +209,7 @@ def reconcile_pending_costs():
 		"CRM Call Log",
 		filters={
 			"telephony_medium": "Twilio",
-			"type": "Outgoing",
-			"caller": ["is", "set"],
+			"type": ["in", ["Outgoing", "Incoming"]],
 			"id": ["like", "CA%"],
 			"status": ["in", ["Completed", "Failed", "Busy", "No Answer", "Canceled"]],
 		},
@@ -191,7 +220,7 @@ def reconcile_pending_costs():
 	)
 	eligible = []
 	for call in rows:
-		if is_platform_call(call) and is_crm_caller(_get(call, "caller")):
+		if is_eligible(call):
 			eligible.append(call)
 		else:
 			# Rotate excluded rows out of this oldest-first bounded batch. Keep their
@@ -219,7 +248,7 @@ def reconcile_pending_costs():
 
 def get_call_cost(call):
 	"""Caller must check CRM Call Log + linked document permissions before using."""
-	if not is_platform_call(call) or not is_crm_caller(_get(call, "caller")):
+	if not is_eligible(call):
 		return {"status": "Excluded", "amount": None, "currency": None}
 	return {
 		"status": _get(call, "voice_cost_status") or "Pending",
@@ -275,13 +304,12 @@ def get_cost_summary(start, end):
 		"CRM Call Log",
 		filters=[
 			["telephony_medium", "=", "Twilio"],
-			["type", "=", "Outgoing"],
-			["caller", "is", "set"],
+			["type", "in", ["Outgoing", "Incoming"]],
 			["id", "like", "CA%"],
 			["start_time", ">=", start],
 			["start_time", "<", end],
 		],
-		fields=["id", "caller", "voice_cost_status", "voice_cost_amount", "voice_cost_currency"],
+		fields=["id", "type", "caller", "voice_cost_status", "voice_cost_amount", "voice_cost_currency"],
 		limit_page_length=0,
 	)
 	# Creation is evidence of launching the CRM call only, not completion or billing.
@@ -290,25 +318,24 @@ def get_cost_summary(start, end):
 		"CRM Call Log",
 		filters=[
 			["telephony_medium", "=", "Twilio"],
-			["type", "=", "Outgoing"],
-			["caller", "is", "set"],
+			["type", "in", ["Outgoing", "Incoming"]],
 			["id", "like", "CA%"],
 			["start_time", "is", "not set"],
 			["creation", ">=", start],
 			["creation", "<", end],
 		],
-		fields=["id", "caller", "voice_cost_status", "voice_cost_amount", "voice_cost_currency"],
+		fields=["id", "type", "caller", "voice_cost_status", "voice_cost_amount", "voice_cost_currency"],
 		limit_page_length=0,
 	)
 	rows = list({row["id"]: row for row in rows}.values())
-	callers = {row.get("caller") for row in rows}
-	valid_callers = {caller for caller in callers if is_crm_caller(caller)}
+	callers = {row.get("caller") for row in rows if row.get("type", "Outgoing") == "Outgoing"}
+	valid_callers = {caller for caller in callers if caller and is_crm_caller(caller)}
 	return summarize_costs(
 		[
 			row
 			for row in rows
-			if row.get("caller") in valid_callers
-			and re.fullmatch(r"CA[0-9a-fA-F]{32}", _get(row, "id") or "")
+			if re.fullmatch(r"CA[0-9a-fA-F]{32}", _get(row, "id") or "")
+			and (row.get("type") == "Incoming" or row.get("caller") in valid_callers)
 		]
 	)
 
