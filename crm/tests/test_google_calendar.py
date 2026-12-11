@@ -99,7 +99,10 @@ class TestFollowUpSync(FrappeTestCase):
 		calendar.save(ignore_permissions=True)
 
 		self.service = MagicMock()
-		self.service.events.return_value.insert.return_value.execute.return_value = {"id": "google-event"}
+		for call in ("insert", "update", "patch"):
+			getattr(self.service.events.return_value, call).return_value.execute.return_value = {
+				"id": "google-event"
+			}
 		account = MagicMock(push_to_google_calendar=1)
 		patcher = patch.object(
 			frappe_google_calendar, "get_google_calendar_object", return_value=(self.service, account)
