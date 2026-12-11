@@ -85,7 +85,9 @@
       <p class="pb-2 text-xs text-ink-gray-5">
         {{
           state.hours
-            ? __('Last {0} hours, up to now', [state.hours])
+            ? state.hours === 24
+              ? __('Last 24 hours, up to now')
+              : __('Last {0} days, up to now', [state.hours / 24])
             : rangeLabel(state.from, state.to)
         }}
         · {{ context.timezone }}

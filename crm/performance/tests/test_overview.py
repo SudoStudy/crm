@@ -301,6 +301,15 @@ class MetricTests(unittest.TestCase):
 		):
 			self.assertFalse(is_lead_reply(sender, subject, internal), (sender, subject))
 
+	def test_webmail_user_does_not_hide_webmail_customers(self):
+		from crm.performance.overview import internal_domains_for, is_lead_reply
+
+		users = {"rep@example.com": REP, "contractor@gmail.com": "contractor"}
+		internal = internal_domains_for(users)
+		self.assertEqual(internal, {"example.com"})
+		self.assertTrue(is_lead_reply("teacher@gmail.com", "Re: marking", internal, users))
+		self.assertFalse(is_lead_reply("Contractor@Gmail.com", "Re: marking", internal, users))
+
 	def test_scope_limits_counts_to_selected_users(self):
 		result = self.metrics(users=(REP,))
 		self.assertNotIn("by_rep", result)

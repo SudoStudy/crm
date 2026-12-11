@@ -132,11 +132,38 @@ AUTO_REPLY_SUBJECTS = (
 )
 
 
-def is_lead_reply(sender, subject, internal_domains):
+# A CRM user on one of these must not make every customer using it look internal.
+WEBMAIL_DOMAINS = frozenset(
+	(
+		"gmail.com",
+		"googlemail.com",
+		"outlook.com",
+		"hotmail.com",
+		"live.com",
+		"msn.com",
+		"yahoo.com",
+		"icloud.com",
+		"me.com",
+		"aol.com",
+		"proton.me",
+		"protonmail.com",
+	)
+)
+
+
+def internal_domains_for(addresses):
+	return {
+		address.partition("@")[2]
+		for address in addresses
+		if "@" in address and address.partition("@")[2] not in WEBMAIL_DOMAINS
+	}
+
+
+def is_lead_reply(sender, subject, internal_domains, internal_addresses=()):
 	"""A received email that a person outside the company actually wrote."""
 	address = parseaddr(str(sender or ""))[1].lower()
 	local, _, domain = address.partition("@")
-	if not domain or domain in internal_domains or local in BOUNCE_SENDERS:
+	if not domain or domain in internal_domains or address in internal_addresses or local in BOUNCE_SENDERS:
 		return False
 	subject = str(subject or "").strip().lower()
 	return not subject.startswith(BOUNCE_SUBJECTS + AUTO_REPLY_SUBJECTS)
@@ -263,14 +290,14 @@ def collect(sql, users, start, end, user_emails=None, since=None):
 	params_users = {**params, **user_params}
 	emails = {email.strip().lower(): user for email, user in (user_emails or {}).items() if email}
 	emails.update({user.lower(): user for user in users if "@" in user})
-	internal_domains = {address.partition("@")[2] for address in emails if "@" in address}
+	internal_domains = internal_domains_for(emails)
 
 	for row in sql(EMAIL_SQL, params):
 		if row.get("direction") == "Sent":
 			address = parseaddr(str(row.get("sender") or ""))[1].lower()
 			actor = emails.get(address) or row.get("owner")
 			metric = "emails_sent"
-		elif is_lead_reply(row.get("sender"), row.get("subject"), internal_domains):
+		elif is_lead_reply(row.get("sender"), row.get("subject"), internal_domains, emails):
 			actor, metric = row.get("record_owner"), "replies_received"
 		else:
 			continue
