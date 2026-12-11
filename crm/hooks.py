@@ -288,10 +288,16 @@ doc_events = {
 		"on_update": [
 			"crm.fcrm.doctype.erpnext_crm_settings.erpnext_crm_settings.create_customer_in_erpnext",
 			"crm.automation.events.on_deal_update",
+			"crm.api.google_calendar.on_record_update",
 		],
+		"on_trash": ["crm.api.google_calendar.on_record_trash"],
 	},
 	"CRM Lead": {
-		"on_update": ["crm.automation.events.on_lead_update"],
+		"on_update": [
+			"crm.automation.events.on_lead_update",
+			"crm.api.google_calendar.on_record_update",
+		],
+		"on_trash": ["crm.api.google_calendar.on_record_trash"],
 	},
 	"Sales Order": {
 		"before_validate": [

@@ -122,6 +122,34 @@
             @click="emit('updateStep', 'personal-mailbox-settings')"
           />
         </div>
+        <div
+          v-if="googleCalendar.data?.available"
+          class="flex items-center justify-between gap-4 mt-6"
+        >
+          <div class="flex flex-col gap-1">
+            <span class="text-base-medium text-ink-gray-8">{{
+              __('Google Calendar')
+            }}</span>
+            <span class="text-p-sm text-ink-gray-6">{{
+              googleCalendar.data.connected
+                ? __(
+                    'Connected. Your follow-ups appear in your Google Calendar.',
+                  )
+                : __(
+                    'Show your lead and deal follow-ups in your Google Calendar.',
+                  )
+            }}</span>
+          </div>
+          <Button
+            :label="
+              googleCalendar.data.connected
+                ? __('Reconnect')
+                : __('Connect Google Calendar')
+            "
+            :loading="connectingCalendar"
+            @click="connectGoogleCalendar"
+          />
+        </div>
         <div class="flex items-center justify-between gap-4 mt-6">
           <div class="flex flex-col gap-1">
             <span class="text-base-medium text-ink-gray-8">{{
@@ -172,7 +200,9 @@ import {
   LoadingIndicator,
   toast,
   Tooltip,
+  call,
   createDocumentResource,
+  createResource,
 } from 'frappe-ui'
 import { ref, computed, inject, useTemplateRef, nextTick } from 'vue'
 
@@ -182,6 +212,24 @@ const { user: sessionUser } = inject('session')
 const user = createDocumentResource({ doctype: 'User', name: sessionUser })
 
 const showChangePasswordModal = ref(false)
+const googleCalendar = createResource({
+  url: 'crm.api.google_calendar.get_status',
+  auto: true,
+})
+const connectingCalendar = ref(false)
+
+async function connectGoogleCalendar() {
+  connectingCalendar.value = true
+  try {
+    window.location.href = await call(
+      'crm.api.google_calendar.get_authorization_url',
+    )
+  } catch (error) {
+    connectingCalendar.value = false
+    toast.error(error?.messages?.[0] || __('Could not connect Google Calendar'))
+  }
+}
+
 const isHoveringRemove = ref(false)
 const editName = ref(false)
 
