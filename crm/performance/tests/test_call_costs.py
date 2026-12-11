@@ -12,9 +12,14 @@ with patch.dict(sys.modules, {"frappe": fake}):
 	from crm.performance import call_costs
 
 
-def leg(sid, price="-0.12", currency="USD", status="completed", parent=None):
+def leg(sid, price="-0.12", currency="USD", status="completed", parent=None, duration="30"):
 	return types.SimpleNamespace(
-		sid=sid, price=price, price_unit=currency, status=status, parent_call_sid=parent
+		sid=sid,
+		price=price,
+		price_unit=currency,
+		status=status,
+		parent_call_sid=parent,
+		duration=duration,
 	)
 
 
@@ -95,6 +100,139 @@ class CallCostTests(unittest.TestCase):
 			call_costs.calculate_cost([leg("parent")], discovery_complete=False)["status"], "Partial"
 		)
 
+	def test_unanswered_legs_are_free_but_connected_unpriced_legs_are_not(self):
+		# Rang four browsers, one answered: the other three are never billed or priced.
+		legs = [leg("parent", "-0.017"), leg("answered", "-0.008")]
+		legs += [leg(f"rang{i}", None, status="no-answer", duration="0") for i in range(3)]
+		result = call_costs.calculate_cost(legs)
+		self.assertEqual(result["status"], "Complete")
+		self.assertEqual(result["amount"], Decimal("0.025"))
+		self.assertEqual(result["pending_legs"], 0)
+		for unpriced in (
+			leg("x", None, status="completed", duration="12"),
+			leg("x", None, status="no-answer", duration="5"),
+			leg("x", None, status="no-answer", duration="bad"),
+		):
+			self.assertEqual(call_costs.calculate_cost([leg("parent"), unpriced])["status"], "Partial")
+
+	def test_call_nobody_answered_is_a_complete_zero_cost(self):
+		legs = [
+			leg("parent", None, status="no-answer", duration="0"),
+			leg("browser", None, status="no-answer", duration="0"),
+		]
+		result = call_costs.calculate_cost(legs)
+		self.assertEqual(
+			(result["status"], result["amount"], result["currency"]), ("Complete", Decimal(0), "USD")
+		)
+		stored = {
+			"telephony_medium": "Twilio",
+			"type": "Incoming",
+			"id": "CA" + "e" * 32,
+			"voice_cost_status": "Complete",
+			"voice_cost_amount": 0,
+			"voice_cost_currency": "USD",
+		}
+		self.assertEqual(call_costs.get_call_cost(stored)["amount"], 0.0)
+
+	def test_one_failing_call_does_not_lose_the_batch(self):
+		rows = [
+			{"name": f"log{i}", "id": "CA" + f"{i:032x}", "type": "Incoming", "telephony_medium": "Twilio"}
+			for i in range(3)
+		]
+		twilio = types.ModuleType("crm.integrations.twilio.twilio_handler")
+		twilio.Twilio = Mock()
+		seen = []
+
+		def reconcile(call, client):
+			seen.append(call["name"])
+			if call["name"] == "log1":
+				raise RuntimeError("database hiccup")
+
+		with (
+			patch.object(call_costs, "frappe", fake),
+			patch.object(call_costs, "reconcile_call", side_effect=reconcile),
+			patch.dict(sys.modules, {"crm.integrations.twilio.twilio_handler": twilio}),
+		):
+			fake.db.reset_mock()
+			fake.log_error = Mock()
+			fake.db.get_single_value.return_value = True
+			fake.get_all.return_value = rows
+			call_costs.reconcile_pending_costs()
+			self.assertEqual(seen, ["log0", "log1", "log2"])
+			self.assertEqual(fake.db.rollback.call_count, 1)
+			self.assertGreaterEqual(fake.db.commit.call_count, 3)
+			self.assertNotIn("hiccup", str(fake.log_error.call_args))
+
+	def test_unknown_cost_is_written_as_zero_never_null(self):
+		call = {
+			"name": "log",
+			"telephony_medium": "Twilio",
+			"type": "Outgoing",
+			"caller": "rep",
+			"id": "CA" + "a" * 32,
+		}
+		client = Mock()
+		parent = leg(call["id"], None)
+		parent._from = "client:rep"
+		client.calls.return_value.fetch.return_value = parent
+		client.calls.list.return_value = []
+		with (
+			patch.object(call_costs, "frappe", fake),
+			patch.object(call_costs, "is_crm_caller", return_value=True),
+		):
+			fake.db.reset_mock()
+			result = call_costs.reconcile_call(call, client, now="2026-10-10 12:00:00")
+			self.assertEqual(result["status"], "Pending")
+			values = fake.db.set_value.call_args.args[2]
+			self.assertEqual(values["voice_cost_amount"], 0)
+			self.assertEqual(values["voice_cost_status"], "Pending")
+			self.assertIsNone(call_costs.get_call_cost({**call, **values})["amount"])
+
+	def test_incoming_calls_are_costed_without_a_crm_caller(self):
+		call = {
+			"name": "log",
+			"telephony_medium": "Twilio",
+			"type": "Incoming",
+			"caller": None,
+			"id": "CA" + "c" * 32,
+		}
+		client = Mock()
+		parent = leg(call["id"], "-0.017")
+		parent._from = "+16506626222"
+		client.calls.return_value.fetch.return_value = parent
+		client.calls.list.side_effect = [[leg("browser", "-0.008", parent=call["id"])], []]
+		with (
+			patch.object(call_costs, "frappe", fake),
+			patch.object(call_costs, "is_crm_caller", return_value=False) as crm_caller,
+		):
+			fake.db.reset_mock()
+			result = call_costs.reconcile_call(call, client, now="2026-10-10 12:00:00")
+			crm_caller.assert_not_called()
+			self.assertEqual(result["status"], "Complete")
+			self.assertEqual(result["amount"], Decimal("0.025"))
+
+	def test_summary_counts_incoming_calls(self):
+		with (
+			patch.object(call_costs, "frappe", fake),
+			patch.object(call_costs, "is_crm_caller", return_value=False),
+		):
+			fake.get_all.side_effect = [
+				[
+					{
+						"id": "CA" + "d" * 32,
+						"type": "Incoming",
+						"caller": None,
+						"voice_cost_status": "Complete",
+						"voice_cost_amount": "0.025",
+						"voice_cost_currency": "USD",
+					}
+				],
+				[],
+			]
+			result = call_costs.get_cost_summary("2026-10-01", "2026-11-01")
+			self.assertEqual(result["confirmed_amount"], 0.025)
+			fake.get_all.side_effect = None
+
 	def test_eligibility_excludes_other_providers_incoming_and_missing_identity(self):
 		base = {
 			"telephony_medium": "Twilio",
@@ -105,11 +243,13 @@ class CallCostTests(unittest.TestCase):
 		self.assertTrue(call_costs.is_platform_call(base))
 		for field, value in [
 			("telephony_medium", "Bland"),
-			("type", "Incoming"),
 			("caller", ""),
 			("id", "not-a-sid"),
+			("type", "Something else"),
 		]:
 			self.assertFalse(call_costs.is_platform_call({**base, field: value}))
+		# Incoming calls hit our number whoever answers, so they need no caller.
+		self.assertTrue(call_costs.is_platform_call({**base, "type": "Incoming", "caller": ""}))
 
 	def test_summary_exposes_only_aggregate_usd_and_pending_warning(self):
 		rows = [

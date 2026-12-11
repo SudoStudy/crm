@@ -126,6 +126,34 @@ class TestNativeCallCosts(IntegrationTestCase):
 		self.assertGreaterEqual(summary["known_partial_amount"], 0.125)
 		self.assertFalse(summary["complete"])
 
+	def test_unpriced_parent_is_saved_as_pending(self):
+		# voice_cost_amount is a NOT NULL currency column on MariaDB: an unknown cost
+		# must still save (as 0), or the hourly batch fails and nothing is ever stored.
+		from twilio.rest.api.v2010.account.call import CallInstance
+
+		account_sid = "AC" + "c" * 32
+		parent = CallInstance(
+			Mock(),
+			{
+				"sid": self.sid,
+				"account_sid": account_sid,
+				"from": "client:" + self.rep.replace("@", "(at)"),
+				"parent_call_sid": None,
+				"price": None,
+				"price_unit": "USD",
+				"status": "completed",
+				"duration": "40",
+			},
+			account_sid=account_sid,
+		)
+		client = Mock()
+		client.calls.return_value.fetch.return_value = parent
+		client.calls.list.return_value = []
+		self.assertEqual(reconcile_call(self.call, client)["status"], "Pending")
+		self.call.reload()
+		self.assertEqual(self.call.voice_cost_status, "Pending")
+		self.assertEqual(self.call.voice_cost_amount, 0)
+
 	def test_creation_fallback_has_exclusive_end_and_actual_start_precedence(self):
 		before = get_cost_summary("2040-01-01", "2040-02-01")["call_count"]
 		frappe.db.set_value(

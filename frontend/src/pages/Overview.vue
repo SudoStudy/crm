@@ -461,7 +461,7 @@
               <p class="mt-2 text-xs text-ink-gray-5">
                 {{
                   __(
-                    'Shared team cost · selected period · platform Twilio voice calls only. Excludes AI calls, number rental and recording/storage fees.',
+                    'Shared team cost · selected period · Twilio voice calls in and out of the CRM. Excludes AI calls, number rental and recording/storage fees.',
                   )
                 }}
               </p>
