@@ -332,7 +332,6 @@ def get_authorization_url() -> str:
 		"response_type": "code",
 		"access_type": "offline",
 		"prompt": "consent",
-		"include_granted_scopes": "true",
 		"scope": SCOPES,
 		"state": state,
 		"login_hint": user,
