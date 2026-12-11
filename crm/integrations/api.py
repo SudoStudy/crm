@@ -165,6 +165,172 @@ def get_contact_by_phone_number(phone_number: str):
 		return get_contact(phone_number, number.get("country"), exact_match=True)
 
 
+# What the call popup shows about the record behind a number. Fields missing from a
+# site's schema (next_step/next_action_date are custom on leads) are skipped.
+CALL_CONTEXT_FIELDS = {
+	"CRM Lead": ("lead_name", "organization", "status", "lead_owner", "next_step", "next_action_date"),
+	"CRM Deal": ("lead_name", "organization", "status", "deal_owner", "next_step", "next_action_date"),
+}
+# Statuses of a call still in progress: the current call, not a previous one.
+LIVE_CALL_STATUSES = ("Initiated", "Queued", "Ringing", "In Progress")
+
+
+def _find_lead_by_phone_field(phone_number: str):
+	"""Lead whose secondary ``phone`` field (not mobile_no) holds this number."""
+	number = parse_phone_number(phone_number)
+	target = number.get("national_number") if number.get("is_valid") else phone_number
+	cleaned = "".join(ch for ch in str(target or "") if ch.isdigit())
+	if len(cleaned) < 6:
+		return None
+	Lead = frappe.qb.DocType("CRM Lead")
+	normalized_phone = Replace(
+		Replace(Replace(Replace(Replace(Lead.phone, " ", ""), "-", ""), "(", ""), ")", ""), "+", ""
+	)
+	leads = (
+		frappe.qb.from_(Lead)
+		.select(Lead.name, Lead.phone)
+		.where(Lead.converted == 0)
+		.where(normalized_phone.like(f"%{cleaned}%"))
+		.orderby(Lead.modified, order=Order.desc)
+		.limit(50)
+		.run(as_dict=True)
+	)
+	for lead in leads:
+		if are_same_phone_number(
+			lead.phone, phone_number, number.get("country") or "IN", validate=bool(number.get("is_valid"))
+		):
+			return lead.name
+	return None
+
+
+def _record_for_number(phone_number: str):
+	found = get_contact_by_phone_number(phone_number)
+	if found.get("deal"):
+		return found, "CRM Deal", found["deal"]
+	if found.get("lead"):
+		return found, "CRM Lead", found["lead"]
+	lead = _find_lead_by_phone_field(phone_number)
+	return found, ("CRM Lead" if lead else None), lead
+
+
+def _plain_text(html: str, limit: int = 200) -> str:
+	from frappe.utils import strip_html
+
+	text = " ".join(strip_html(html or "").split())
+	return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _call_history(doctype: str, docname: str):
+	"""Last finished call and last note for a lead/deal.
+
+	Twilio call logs are tied to records through their ``links`` table (Dynamic Link), not
+	``reference_docname``, and notes taken during a call hang off the call log the same way.
+	"""
+	calls = set(
+		frappe.get_all(
+			"Dynamic Link",
+			filters={"parenttype": "CRM Call Log", "link_doctype": doctype, "link_name": docname},
+			pluck="parent",
+		)
+	)
+	calls |= set(
+		frappe.get_all(
+			"CRM Call Log",
+			filters={"reference_doctype": doctype, "reference_docname": docname},
+			pluck="name",
+		)
+	)
+	history = {}
+	if calls:
+		last_call = frappe.get_all(
+			"CRM Call Log",
+			filters={"name": ["in", list(calls)], "status": ["not in", LIVE_CALL_STATUSES]},
+			fields=["creation", "type", "status", "duration"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if last_call:
+			history["last_call"] = {**last_call[0], "creation": str(last_call[0].creation)}
+
+	notes = set(
+		frappe.get_all(
+			"FCRM Note",
+			filters={"reference_doctype": doctype, "reference_docname": docname},
+			pluck="name",
+		)
+	)
+	if calls:
+		notes |= set(
+			frappe.get_all(
+				"Dynamic Link",
+				filters={
+					"parenttype": "CRM Call Log",
+					"parent": ["in", list(calls)],
+					"link_doctype": "FCRM Note",
+				},
+				pluck="link_name",
+			)
+		)
+	if notes:
+		last_note = frappe.get_all(
+			"FCRM Note",
+			filters={"name": ["in", list(notes)]},
+			fields=["title", "content", "creation"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if last_note:
+			note = last_note[0]
+			history["last_note"] = {
+				"title": note.title,
+				"text": _plain_text(note.content),
+				"creation": str(note.creation),
+			}
+	return history
+
+
+@frappe.whitelist()
+def get_call_context(phone_number: str):
+	"""Who is on the other end of a call and where things stand with them, for the call popup."""
+	if frappe.session.user == "Guest":
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	context = {"number": phone_number, "display_number": phone_number, "name": None, "image": None}
+	context["record"] = None
+	if not (phone_number or "").strip():
+		return context
+	parsed = parse_phone_number(phone_number)
+	if parsed.get("is_valid"):
+		context["display_number"] = parsed["formats"]["international"]
+
+	found, doctype, docname = _record_for_number(phone_number)
+	if not doctype or not frappe.has_permission(doctype, "read", docname):
+		return context
+	context["name"] = found.get("full_name") or None
+	context["image"] = found.get("image") or None
+
+	meta = frappe.get_meta(doctype)
+	fields = [field for field in CALL_CONTEXT_FIELDS[doctype] if meta.has_field(field)]
+	values = frappe.db.get_value(doctype, docname, fields, as_dict=True) or {}
+	owner = values.get("lead_owner") or values.get("deal_owner")
+	next_action_date = values.get("next_action_date")
+	context["name"] = context["name"] or values.get("lead_name") or None
+	context["record"] = {
+		"doctype": doctype,
+		"name": docname,
+		"organization": values.get("organization"),
+		"person": values.get("lead_name"),
+		"status": values.get("status"),
+		"owner": owner,
+		"owner_name": frappe.utils.get_fullname(owner) if owner else None,
+		"next_step": values.get("next_step"),
+		"next_action_date": str(next_action_date) if next_action_date else None,
+	}
+
+	context.update(_call_history(doctype, docname))
+	return context
+
+
 def _resolve_validated_ip(hostname: str, port: int) -> str:
 	# Refuse any host that resolves to a non-public address (cloud metadata, localhost,
 	# private/link-local ranges) and return a single validated IP to connect to. Returning

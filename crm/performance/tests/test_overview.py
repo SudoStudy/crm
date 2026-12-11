@@ -29,7 +29,7 @@ REP, OTHER, MANAGER = "rep@example.com", "other@example.com", "manager@example.c
 SCHEMA = """
 CREATE TABLE `tabCommunication` (name TEXT, communication_type TEXT, communication_medium TEXT,
 	sent_or_received TEXT, communication_date TEXT, reference_doctype TEXT, reference_name TEXT,
-	sender TEXT, owner TEXT);
+	sender TEXT, owner TEXT, subject TEXT);
 CREATE TABLE `tabCommunication Link` (parent TEXT, parenttype TEXT, link_doctype TEXT, link_name TEXT, idx INT);
 CREATE TABLE `tabCRM Lead` (name TEXT, lead_owner TEXT, owner TEXT, email TEXT, creation TEXT);
 CREATE TABLE `tabCRM Deal` (name TEXT, deal_owner TEXT);
@@ -119,6 +119,30 @@ def make_db():
 				"x@school.org",
 				"Administrator",
 			),
+			# not counted as replies: our own mail, bounces, out-of-office auto-replies
+			*(
+				(
+					name,
+					"Communication",
+					"Email",
+					"Received",
+					"2026-10-07 11:00:00",
+					"CRM Lead",
+					"L1",
+					sender,
+					"Administrator",
+					subject,
+				)
+				for name, sender, subject in (
+					("R1", "Boss <manager@example.com>", "Re: intro"),
+					("R2", "colleague@example.com", "Re: intro"),
+					("R3", "mailer-daemon@googlemail.com", "Delivery Status Notification (Failure)"),
+					("R4", "Postmaster <postmaster@school.org>", "Re: intro"),
+					("R5", "a@school.org", "Automatic reply: Chemistry marking"),
+					("R6", "a@school.org", "Out of Office: back Monday"),
+					("R7", "a@school.org", "Undeliverable: intro"),
+				)
+			),
 			# not counted: unlinked, comment, other medium, outside range
 			(
 				"C6",
@@ -201,6 +225,7 @@ def make_db():
 		"tabCRM Lead Status": [("New", "Open"), ("Contacted", "Ongoing"), ("Lost", "Lost")],
 		"tabCRM Deal Status": [("Demo", "Ongoing"), ("Qualification", "Open")],
 	}
+	rows["tabCommunication"] = [row + (None,) * (10 - len(row)) for row in rows["tabCommunication"]]
 	for table, values in rows.items():
 		for value in values:
 			db.execute(f"INSERT INTO `{table}` VALUES ({', '.join('?' * len(value))})", value)
@@ -251,6 +276,40 @@ class MetricTests(unittest.TestCase):
 		self.assertEqual(reps[REP]["talk_time"], 120)
 		self.assertEqual(reps[OTHER]["leads_moved_forward"], 1)
 
+	def test_rolling_window_starts_at_since(self):
+		since = datetime(2026, 10, 6, 10, 30)
+		result = self.metrics(since=since, include_reps=True)
+		self.assertEqual(result["since"], "2026-10-06 10:30:00")
+		# C1 (Oct 5) and C2 (Oct 6 10:00) fall before the window; C3 is inside.
+		self.assertEqual(result["totals"]["emails_sent"], 1)
+		self.assertEqual(result["totals"]["replies_received"], 2)  # C4 11:00, C5
+		self.assertEqual(result["totals"]["calls_made"], 1)  # K3 only
+
+	def test_reply_filter(self):
+		from crm.performance.overview import is_lead_reply
+
+		internal = {"example.com"}
+		self.assertTrue(is_lead_reply("Mr Head <head@school.org>", "RE: Economics marking", internal))
+		self.assertTrue(is_lead_reply("head@school.org", None, internal))
+		for sender, subject in (
+			("rep@example.com", "Re: x"),
+			("MAILER-DAEMON@googlemail.com", "x"),
+			("head@school.org", "Automatic reply: x"),
+			("head@school.org", "  out of office"),
+			("", "Re: x"),
+			(None, None),
+		):
+			self.assertFalse(is_lead_reply(sender, subject, internal), (sender, subject))
+
+	def test_webmail_user_does_not_hide_webmail_customers(self):
+		from crm.performance.overview import internal_domains_for, is_lead_reply
+
+		users = {"rep@example.com": REP, "contractor@gmail.com": "contractor"}
+		internal = internal_domains_for(users)
+		self.assertEqual(internal, {"example.com"})
+		self.assertTrue(is_lead_reply("teacher@gmail.com", "Re: marking", internal, users))
+		self.assertFalse(is_lead_reply("Contractor@Gmail.com", "Re: marking", internal, users))
+
 	def test_scope_limits_counts_to_selected_users(self):
 		result = self.metrics(users=(REP,))
 		self.assertNotIn("by_rep", result)
@@ -262,7 +321,7 @@ class MetricTests(unittest.TestCase):
 	def test_out_of_scope_sender_is_not_credited_to_owner(self):
 		self.db.execute(
 			"INSERT INTO `tabCommunication` VALUES ('C10', 'Communication', 'Email', 'Sent', "
-			"'2026-10-05 10:00:00', 'CRM Lead', 'L1', 'manager@example.com', ?)",
+			"'2026-10-05 10:00:00', 'CRM Lead', 'L1', 'manager@example.com', ?, NULL)",
 			(REP,),
 		)
 		result = self.metrics(users=(REP,), user_emails={"manager@example.com": MANAGER})
@@ -341,7 +400,11 @@ fake.get_roles = Mock()
 fake.get_all = Mock()
 fake.db = Mock()
 fake.throw = lambda message, error=ValueError: (_ for _ in ()).throw(error(message))
-fake.utils = types.SimpleNamespace(nowdate=lambda: "2026-10-07", get_system_timezone=lambda: "Asia/Karachi")
+fake.utils = types.SimpleNamespace(
+	nowdate=lambda: "2026-10-07",
+	get_system_timezone=lambda: "Asia/Karachi",
+	now_datetime=Mock(return_value=datetime(2026, 10, 7, 9, 0)),
+)
 with patch.dict(sys.modules, {"frappe": fake}):
 	spec = importlib.util.spec_from_file_location(
 		"performance_api_overview", Path(__file__).parents[2] / "api/performance.py"
@@ -426,6 +489,19 @@ class EndpointScopeTests(unittest.TestCase):
 				self.call(MANAGER, **kwargs)
 		with self.assertRaises(ValueError):
 			self.call(MANAGER, salesperson="team")
+
+	def test_rolling_hours(self):
+		fake.utils.now_datetime.return_value = datetime(2026, 10, 7, 9, 15, 30, 123)
+		result = self.call(MANAGER, hours=24, from_date=None, to_date=None)
+		self.assertEqual((result["from_date"], result["to_date"]), ("2026-10-06", "2026-10-07"))
+		self.assertEqual(result["since"], "2026-10-06 09:15:30")
+		self.assertEqual(result["totals"]["emails_sent"], 1)  # C2 at 10:00 on Oct 6
+		self.assertEqual(
+			self.call(MANAGER, hours="72", from_date=None, to_date=None)["from_date"], "2026-10-04"
+		)
+		for hours in (1, 48, "x"):
+			with self.assertRaises(ValueError, msg=hours):
+				self.call(MANAGER, hours=hours)
 
 	def test_guest_and_non_crm_users_are_refused(self):
 		with self.assertRaises(PermissionError):

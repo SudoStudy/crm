@@ -27,6 +27,8 @@ const manager = {
 
 describe('resolveRange', () => {
   it.each([
+    ['24h', '2026-12-08'],
+    ['3d', '2026-12-06'],
     ['7d', '2026-12-03'],
     ['30d', '2026-11-10'],
     ['month', '2026-12-01'],
@@ -34,6 +36,13 @@ describe('resolveRange', () => {
     ['bogus', '2026-12-03'],
   ])('%s starts on %s and ends today', (preset, from) => {
     expect(resolveRange(preset, today)).toEqual({ from, to: today })
+  })
+
+  it('marks only the rolling presets with hours', () => {
+    const context = { today, user: 'rep@example.com', manager: false }
+    expect(normalizeOverviewQuery({ range: '24h' }, context).hours).toBe(24)
+    expect(normalizeOverviewQuery({ range: '3d' }, context).hours).toBe(72)
+    expect(normalizeOverviewQuery({ range: '7d' }, context).hours).toBeNull()
   })
 
   it('handles month and year boundaries for 3 months', () => {
@@ -61,6 +70,7 @@ describe('normalizeOverviewQuery', () => {
     expect(normalizeOverviewQuery({}, rep)).toEqual({
       tab: 'activity',
       range: '30d',
+      hours: null,
       from: '2026-11-10',
       to: today,
       granularity: 'day',

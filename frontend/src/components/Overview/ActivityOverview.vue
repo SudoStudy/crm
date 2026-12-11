@@ -83,7 +83,14 @@
         </div>
       </div>
       <p class="pb-2 text-xs text-ink-gray-5">
-        {{ rangeLabel(state.from, state.to) }} · {{ context.timezone }}
+        {{
+          state.hours
+            ? state.hours === 24
+              ? __('Last 24 hours, up to now')
+              : __('Last {0} days, up to now', [state.hours / 24])
+            : rangeLabel(state.from, state.to)
+        }}
+        · {{ context.timezone }}
       </p>
     </div>
 
@@ -302,6 +309,7 @@ const { metrics, loading, error, load } = useActivityOverview(() => ({
   to: props.state.to,
   granularity: props.state.granularity,
   rep: props.state.rep,
+  hours: props.state.hours,
 }))
 
 const open = reactive({ totals: true, trend: true, reps: true })

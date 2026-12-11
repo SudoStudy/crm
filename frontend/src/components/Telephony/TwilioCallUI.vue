@@ -2,7 +2,7 @@
   <div v-show="showCallPopup" v-bind="$attrs">
     <div
       ref="callPopup"
-      class="fixed z-20 flex max-h-[calc(100vh-2rem)] w-60 cursor-move select-none flex-col overflow-y-auto rounded-lg bg-surface-gray-10 p-4 text-ink-gray-2 shadow-2xl"
+      class="fixed z-20 flex max-h-[calc(100vh-2rem)] w-[22rem] cursor-move select-none flex-col overflow-y-auto rounded-lg bg-surface-gray-10 p-4 text-ink-gray-2 shadow-2xl"
       :style="popupStyle"
     >
       <div class="flex flex-row-reverse items-center gap-1">
@@ -19,12 +19,23 @@
           class="relative flex !h-24 !w-24 items-center justify-center [&>div]:text-[30px]"
           :class="onCall || calling ? '' : 'pulse'"
         />
-        <div class="flex flex-col items-center justify-center gap-1">
-          <div class="text-2xl-medium">
-            {{ contact?.full_name ?? __('Unknown') }}
+        <div
+          class="flex flex-col items-center justify-center gap-1 text-center"
+        >
+          <div class="text-2xl-medium" data-testid="call-name">
+            {{ contact?.full_name || __('Unknown caller') }}
           </div>
-          <div class="text-sm text-ink-gray-5">{{ contact?.mobile_no }}</div>
+          <div class="text-base text-ink-gray-4" data-testid="call-number">
+            {{ calling || callStatus == 'initiating' ? __('Calling') : '' }}
+            {{ callContext.display_number || phoneNumber }}
+          </div>
         </div>
+        <CallContextCard
+          :context="callContext"
+          :loading="getCallContext.loading"
+          @open="openRecord"
+          @create-lead="createLead"
+        />
         <CountUpTimer ref="counterUp">
           <div v-if="onCall" class="my-1 text-base">
             {{ counterUp?.updatedTime }}
@@ -157,8 +168,8 @@
         :label="contact.full_name"
         class="relative flex !h-5 !w-5 items-center justify-center"
       />
-      <div class="max-w-[120px] truncate">
-        {{ contact?.full_name ?? __('Unknown') }}
+      <div class="max-w-[160px] truncate">
+        {{ contact?.full_name || callContext.display_number || phoneNumber }}
       </div>
     </div>
     <div v-if="onCall" class="flex items-center gap-2">
@@ -204,6 +215,11 @@
       />
     </div>
   </div>
+  <LeadModal
+    v-if="showLeadModal"
+    v-model="showLeadModal"
+    :defaults="{ mobile_no: phoneNumber }"
+  />
 </template>
 
 <script setup>
@@ -213,12 +229,21 @@ import PhoneIcon from '@/components/Icons/PhoneIcon.vue'
 import DialpadIcon from '@/components/Icons/DialpadIcon.vue'
 import { createCallDigitQueue, keypadDigitFromEvent } from '@/utils/callKeypad'
 import CountUpTimer from '@/components/CountUpTimer.vue'
+import CallContextCard from '@/components/Telephony/CallContextCard.vue'
 import { useDoctypeModal } from '@/composables/doctypeModal'
 import { Device } from '@twilio/voice-sdk'
 import { useDraggable, useWindowSize, useElementSize } from '@vueuse/core'
 import { useTelemetry, useOnboarding } from 'frappe-ui/frappe'
 import { Avatar, call, createResource } from 'frappe-ui'
-import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onUnmounted,
+  ref,
+  watch,
+} from 'vue'
+import { useRouter } from 'vue-router'
 
 const { capture } = useTelemetry()
 const { updateOnboardingStep } = useOnboarding('frappecrm')
@@ -301,22 +326,55 @@ const contact = ref({
   mobile_no: '',
 })
 
-watch(phoneNumber, (value) => {
-  if (!value) return
-  getContact.fetch()
-})
+const emptyContext = () => ({ number: '', display_number: '', record: null })
+const callContext = ref(emptyContext())
 
-const getContact = createResource({
-  url: 'crm.integrations.api.get_contact_by_phone_number',
+// Look the number up afresh on every call: the lead may have changed (or been
+// created) since the last call with the same number.
+function setCallNumber(value) {
+  phoneNumber.value = value || ''
+  callContext.value = { ...emptyContext(), number: phoneNumber.value }
+  contact.value = { full_name: '', image: '', mobile_no: phoneNumber.value }
+  if (phoneNumber.value) getCallContext.fetch()
+}
+
+// Who is on the line and where things stand with them (lead/deal, owner, next step).
+const getCallContext = createResource({
+  url: 'crm.integrations.api.get_call_context',
   makeParams() {
-    return {
-      phone_number: phoneNumber.value,
+    return { phone_number: phoneNumber.value }
+  },
+  onSuccess(data) {
+    if (!data || data.number !== phoneNumber.value) return
+    callContext.value = data
+    contact.value = {
+      full_name: data.name || '',
+      image: data.image || '',
+      mobile_no: data.number,
     }
   },
-  cache: ['contact', phoneNumber.value],
-  onSuccess(data) {
-    contact.value = data
-  },
+})
+
+const router = useRouter()
+function openRecord(record) {
+  if (!record?.name) return
+  const route =
+    record.doctype === 'CRM Deal'
+      ? { name: 'Deal', params: { dealId: record.name } }
+      : { name: 'Lead', params: { leadId: record.name } }
+  router.push(route)
+}
+
+const LeadModal = defineAsyncComponent(
+  () => import('@/components/Modals/LeadModal.vue'),
+)
+const showLeadModal = ref(false)
+function createLead() {
+  showLeadModal.value = true
+}
+// After "Create lead", show the new lead on the card.
+watch(showLeadModal, (open) => {
+  if (!open && phoneNumber.value) getCallContext.fetch()
 })
 
 const { showModal } = useDoctypeModal()
@@ -355,15 +413,18 @@ async function updateNote(_note, isInsert = false) {
 const { width, height } = useWindowSize()
 
 let { x, y } = useDraggable(callPopup, {
-  initialValue: { x: width.value - 280, y: height.value - 310 },
+  initialValue: { x: width.value - 380, y: height.value - 520 },
   preventDefault: true,
   capture: false,
 })
 const { height: popupHeight } = useElementSize(callPopup, undefined, {
   box: 'border-box',
 })
+const { width: popupWidth } = useElementSize(callPopup, undefined, {
+  box: 'border-box',
+})
 const popupStyle = computed(() => ({
-  left: `${Math.max(16, Math.min(x.value, width.value - 256))}px`,
+  left: `${Math.max(16, Math.min(x.value, width.value - (popupWidth.value || 352) - 16))}px`,
   top: `${Math.max(16, Math.min(y.value, height.value - popupHeight.value - 16))}px`,
 }))
 
@@ -512,7 +573,7 @@ function toggleMute() {
 
 function handleIncomingCall(call) {
   log.value = `Incoming call from ${call.parameters.From}`
-  phoneNumber.value = call.parameters.From
+  setCallNumber(call.parameters.From)
 
   showCallPopup.value = true
   _call = call
@@ -573,7 +634,7 @@ function handleDisconnectedIncomingCall() {
 }
 
 async function makeOutgoingCall(number) {
-  phoneNumber.value = number
+  setCallNumber(number)
 
   if (device) {
     log.value = `Attempting to call ${number} ...`
