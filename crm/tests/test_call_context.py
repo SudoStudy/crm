@@ -27,11 +27,23 @@ class TestCallContext(FrappeTestCase):
 		).insert(ignore_permissions=True)
 
 	def tearDown(self):
-		for doctype, filters in (
-			("CRM Call Log", {"reference_docname": self.lead.name}),
-			("FCRM Note", {"reference_docname": self.lead.name}),
-		):
-			for name in frappe.get_all(doctype, filters=filters, pluck="name"):
+		calls = frappe.get_all(
+			"Dynamic Link",
+			filters={"parenttype": "CRM Call Log", "link_name": self.lead.name},
+			pluck="parent",
+		)
+		notes = frappe.get_all("FCRM Note", filters={"reference_docname": self.lead.name}, pluck="name")
+		notes += frappe.get_all(
+			"Dynamic Link",
+			filters={
+				"parenttype": "CRM Call Log",
+				"parent": ["in", calls or [""]],
+				"link_doctype": "FCRM Note",
+			},
+			pluck="link_name",
+		)
+		for doctype, names in (("CRM Call Log", calls), ("FCRM Note", notes)):
+			for name in set(names):
 				frappe.delete_doc(doctype, name, force=True, ignore_permissions=True)
 		frappe.delete_doc("CRM Lead", self.lead.name, force=True, ignore_permissions=True)
 
@@ -54,7 +66,7 @@ class TestCallContext(FrappeTestCase):
 		return log.insert(ignore_permissions=True)
 
 	def test_known_lead_shows_record_details_and_history(self):
-		self.call_log("Completed")
+		finished = self.call_log("Completed")
 		self.call_log("Ringing")  # the call happening now is not "last call"
 		frappe.get_doc(
 			{
@@ -65,6 +77,12 @@ class TestCallContext(FrappeTestCase):
 				"reference_docname": self.lead.name,
 			}
 		).insert(ignore_permissions=True)
+		# A note taken during a call hangs off the call log, not the lead.
+		call_note = frappe.get_doc(
+			{"doctype": "FCRM Note", "title": "On the call", "content": "<p>Send papers</p>"}
+		).insert(ignore_permissions=True)
+		finished.link_with_reference_doc("FCRM Note", call_note.name)
+		finished.save(ignore_permissions=True)
 
 		context = get_call_context(self.number)
 
@@ -77,7 +95,8 @@ class TestCallContext(FrappeTestCase):
 		self.assertEqual(record["owner"], self.owner)
 		self.assertTrue(record["owner_name"])
 		self.assertEqual(context["last_call"]["status"], "Completed")
-		self.assertEqual(context["last_note"]["text"], "Wants a demo on Friday")
+		self.assertEqual(context["last_note"]["title"], "On the call")
+		self.assertEqual(context["last_note"]["text"], "Send papers")
 
 	def test_lead_matched_on_secondary_phone_field(self):
 		other = random_uk_number()

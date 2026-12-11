@@ -329,12 +329,14 @@ const contact = ref({
 const emptyContext = () => ({ number: '', display_number: '', record: null })
 const callContext = ref(emptyContext())
 
-watch(phoneNumber, (value) => {
-  callContext.value = { ...emptyContext(), number: value || '' }
-  contact.value = { full_name: '', image: '', mobile_no: value || '' }
-  if (!value) return
-  getCallContext.fetch()
-})
+// Look the number up afresh on every call: the lead may have changed (or been
+// created) since the last call with the same number.
+function setCallNumber(value) {
+  phoneNumber.value = value || ''
+  callContext.value = { ...emptyContext(), number: phoneNumber.value }
+  contact.value = { full_name: '', image: '', mobile_no: phoneNumber.value }
+  if (phoneNumber.value) getCallContext.fetch()
+}
 
 // Who is on the line and where things stand with them (lead/deal, owner, next step).
 const getCallContext = createResource({
@@ -370,6 +372,10 @@ const showLeadModal = ref(false)
 function createLead() {
   showLeadModal.value = true
 }
+// After "Create lead", show the new lead on the card.
+watch(showLeadModal, (open) => {
+  if (!open && phoneNumber.value) getCallContext.fetch()
+})
 
 const { showModal } = useDoctypeModal()
 const note = ref({
@@ -567,7 +573,7 @@ function toggleMute() {
 
 function handleIncomingCall(call) {
   log.value = `Incoming call from ${call.parameters.From}`
-  phoneNumber.value = call.parameters.From
+  setCallNumber(call.parameters.From)
 
   showCallPopup.value = true
   _call = call
@@ -628,7 +634,7 @@ function handleDisconnectedIncomingCall() {
 }
 
 async function makeOutgoingCall(number) {
-  phoneNumber.value = number
+  setCallNumber(number)
 
   if (device) {
     log.value = `Attempting to call ${number} ...`

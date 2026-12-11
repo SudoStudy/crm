@@ -192,7 +192,7 @@ def _find_lead_by_phone_field(phone_number: str):
 		.where(Lead.converted == 0)
 		.where(normalized_phone.like(f"%{cleaned}%"))
 		.orderby(Lead.modified, order=Order.desc)
-		.limit(10)
+		.limit(50)
 		.run(as_dict=True)
 	)
 	for lead in leads:
@@ -220,6 +220,75 @@ def _plain_text(html: str, limit: int = 200) -> str:
 	return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _call_history(doctype: str, docname: str):
+	"""Last finished call and last note for a lead/deal.
+
+	Twilio call logs are tied to records through their ``links`` table (Dynamic Link), not
+	``reference_docname``, and notes taken during a call hang off the call log the same way.
+	"""
+	calls = set(
+		frappe.get_all(
+			"Dynamic Link",
+			filters={"parenttype": "CRM Call Log", "link_doctype": doctype, "link_name": docname},
+			pluck="parent",
+		)
+	)
+	calls |= set(
+		frappe.get_all(
+			"CRM Call Log",
+			filters={"reference_doctype": doctype, "reference_docname": docname},
+			pluck="name",
+		)
+	)
+	history = {}
+	if calls:
+		last_call = frappe.get_all(
+			"CRM Call Log",
+			filters={"name": ["in", list(calls)], "status": ["not in", LIVE_CALL_STATUSES]},
+			fields=["creation", "type", "status", "duration"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if last_call:
+			history["last_call"] = {**last_call[0], "creation": str(last_call[0].creation)}
+
+	notes = set(
+		frappe.get_all(
+			"FCRM Note",
+			filters={"reference_doctype": doctype, "reference_docname": docname},
+			pluck="name",
+		)
+	)
+	if calls:
+		notes |= set(
+			frappe.get_all(
+				"Dynamic Link",
+				filters={
+					"parenttype": "CRM Call Log",
+					"parent": ["in", list(calls)],
+					"link_doctype": "FCRM Note",
+				},
+				pluck="link_name",
+			)
+		)
+	if notes:
+		last_note = frappe.get_all(
+			"FCRM Note",
+			filters={"name": ["in", list(notes)]},
+			fields=["title", "content", "creation"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if last_note:
+			note = last_note[0]
+			history["last_note"] = {
+				"title": note.title,
+				"text": _plain_text(note.content),
+				"creation": str(note.creation),
+			}
+	return history
+
+
 @frappe.whitelist()
 def get_call_context(phone_number: str):
 	"""Who is on the other end of a call and where things stand with them, for the call popup."""
@@ -235,10 +304,10 @@ def get_call_context(phone_number: str):
 		context["display_number"] = parsed["formats"]["international"]
 
 	found, doctype, docname = _record_for_number(phone_number)
-	context["name"] = found.get("full_name") or None
-	context["image"] = found.get("image") or None
 	if not doctype or not frappe.has_permission(doctype, "read", docname):
 		return context
+	context["name"] = found.get("full_name") or None
+	context["image"] = found.get("image") or None
 
 	meta = frappe.get_meta(doctype)
 	fields = [field for field in CALL_CONTEXT_FIELDS[doctype] if meta.has_field(field)]
@@ -258,25 +327,7 @@ def get_call_context(phone_number: str):
 		"next_action_date": str(next_action_date) if next_action_date else None,
 	}
 
-	reference = {"reference_doctype": doctype, "reference_docname": docname}
-	last_call = frappe.db.get_value(
-		"CRM Call Log",
-		{**reference, "status": ["not in", LIVE_CALL_STATUSES]},
-		["creation", "type", "status", "duration"],
-		as_dict=True,
-		order_by="creation desc",
-	)
-	if last_call:
-		context["last_call"] = {**last_call, "creation": str(last_call.creation)}
-	last_note = frappe.db.get_value(
-		"FCRM Note", reference, ["title", "content", "creation"], as_dict=True, order_by="creation desc"
-	)
-	if last_note:
-		context["last_note"] = {
-			"title": last_note.title,
-			"text": _plain_text(last_note.content),
-			"creation": str(last_note.creation),
-		}
+	context.update(_call_history(doctype, docname))
 	return context
 
 

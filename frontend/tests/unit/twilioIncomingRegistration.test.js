@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 
-const mocks = vi.hoisted(() => ({ device: null, context: null }))
+const mocks = vi.hoisted(() => ({ device: null, context: null, fetches: 0 }))
 vi.mock('@twilio/voice-sdk', () => ({
   Device: class {
     constructor() {
@@ -35,7 +35,10 @@ vi.mock('frappe-ui', () => ({
   call: async () => ({ token: 'test-only' }),
   createResource: (options) => ({
     loading: false,
-    fetch: () => options.onSuccess?.(mocks.context),
+    fetch: () => {
+      mocks.fetches++
+      options.onSuccess?.(mocks.context)
+    },
   }),
 }))
 vi.mock('@/components/CountUpTimer.vue', () => ({
@@ -76,6 +79,7 @@ describe('Twilio incoming-call registration', () => {
   })
   afterEach(() => {
     mocks.context = null
+    mocks.fetches = 0
     app.unmount()
     root.remove()
     vi.useRealTimers()
@@ -134,6 +138,27 @@ describe('Twilio incoming-call registration', () => {
     expect(text).toContain('Nimra Nasir')
     expect(text).toContain('Call back about IB marking')
     expect(text).toContain('Open lead')
+  })
+
+  it('looks the number up again when the same number calls back', async () => {
+    const incoming = () =>
+      mocks.device.emit('incoming', {
+        parameters: { From: '+15550100' },
+        on: vi.fn(),
+      })
+    mocks.context = { number: '+15550100', record: null }
+    incoming()
+    await nextTick()
+    expect(root.textContent).toContain('Create lead')
+    mocks.context = {
+      number: '+15550100',
+      record: { doctype: 'CRM Lead', name: 'L1', organization: 'New School' },
+    }
+    incoming()
+    await nextTick()
+    expect(mocks.fetches).toBe(2)
+    expect(root.textContent).toContain('New School')
+    expect(root.textContent).not.toContain('Create lead')
   })
 
   it('offers to create a lead for an unknown number', async () => {
