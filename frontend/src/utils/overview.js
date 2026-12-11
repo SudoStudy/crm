@@ -4,6 +4,8 @@
 export const TABS = ['activity', 'pipeline', 'costs']
 export const GRANULARITIES = ['day', 'week', 'month']
 export const RANGE_PRESETS = [
+  { value: '24h', label: 'Last 24 hours' },
+  { value: '3d', label: 'Last 3 days' },
   { value: '7d', label: 'Last 7 days' },
   { value: '30d', label: 'Last 30 days' },
   { value: 'month', label: 'This month' },
@@ -11,6 +13,8 @@ export const RANGE_PRESETS = [
   { value: 'custom', label: 'Custom' },
 ]
 export const MAX_RANGE_DAYS = 731
+// Rolling presets: counted from exactly N hours ago, not from midnight.
+export const ROLLING_HOURS = { '24h': 24, '3d': 72 }
 
 // Colors are frappe-ui theme CSS variables (step 7 reads well on light and
 // dark surfaces); they switch with the theme.
@@ -24,9 +28,9 @@ export const METRICS = [
   },
   {
     key: 'replies_received',
-    label: 'Replies received',
+    label: 'Email replies',
     short: 'Replies',
-    help: 'Emails received on a lead or deal. Credited to the lead or deal owner.',
+    help: 'Emails a lead or contact sent back on a lead or deal. Excludes our own emails, bounces and out-of-office auto-replies. Credited to the lead or deal owner.',
     color: '--ink-green-7',
   },
   {
@@ -93,6 +97,8 @@ export function daysBetween(from, to) {
 
 /** Inclusive from/to dates for a preset, anchored on the site's "today". */
 export function resolveRange(preset, today, from, to) {
+  if (preset === '24h') return { from: addDays(today, -1), to: today }
+  if (preset === '3d') return { from: addDays(today, -3), to: today }
   if (preset === '30d') return { from: addDays(today, -29), to: today }
   if (preset === 'month') return { from: today.slice(0, 8) + '01', to: today }
   if (preset === '3m') {
@@ -137,6 +143,7 @@ export function normalizeOverviewQuery(query, context) {
   return {
     tab,
     range,
+    hours: ROLLING_HOURS[range] || null,
     from,
     to,
     granularity,

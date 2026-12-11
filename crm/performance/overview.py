@@ -14,8 +14,9 @@ Metric definitions (also shown as tooltips in the UI):
 - emails_sent: Communication, medium Email, Sent, linked to a CRM Lead/Deal by
   reference or timeline link; attributed to the User whose email is the sender,
   falling back to the record owner (the user who sent it from the CRM).
-- replies_received: the same, but Received; attributed to the owner of the linked
-  lead/deal (lead_owner / deal_owner).
+- replies_received: the same, but Received and from the outside world: not from a
+  CRM user or their email domain, not a bounce, not an out-of-office auto-reply.
+  Attributed to the owner of the linked lead/deal (lead_owner / deal_owner).
 - lead_emails_added: CRM Leads created in the period with an email (credited to
   lead_owner, else creator) plus leads whose email went from empty to set in the
   period per Version history (credited to whoever made the change). Each lead
@@ -34,6 +35,7 @@ from email.utils import parseaddr
 
 GRANULARITIES = ("day", "week", "month")
 MAX_RANGE_DAYS = 731
+ROLLING_HOURS = (24, 72)
 METRICS = (
 	"emails_sent",
 	"replies_received",
@@ -102,12 +104,69 @@ def _day(value):
 	return date.fromisoformat(str(value)[:10])
 
 
-def _bounds(start, end):
-	# Naive site-local wall time, matching how Frappe stores datetimes.
+def _bounds(start, end, since=None):
+	# Naive site-local wall time, matching how Frappe stores datetimes. ``since`` (a
+	# naive site-local datetime) narrows the start for rolling "last N hours" ranges.
 	return {
-		"start": f"{start.isoformat()} 00:00:00",
+		"start": since.isoformat(sep=" ", timespec="seconds") if since else f"{start.isoformat()} 00:00:00",
 		"end": f"{(end + timedelta(days=1)).isoformat()} 00:00:00",
 	}
+
+
+BOUNCE_SENDERS = ("mailer-daemon", "postmaster")
+BOUNCE_SUBJECTS = (
+	"delivery status notification",
+	"undeliverable",
+	"undelivered mail",
+	"mail delivery failed",
+	"returned mail",
+	"delivery failure",
+)
+AUTO_REPLY_SUBJECTS = (
+	"automatic reply",
+	"auto-reply",
+	"autoreply",
+	"auto:",
+	"out of office",
+	"out of the office",
+)
+
+
+# A CRM user on one of these must not make every customer using it look internal.
+WEBMAIL_DOMAINS = frozenset(
+	(
+		"gmail.com",
+		"googlemail.com",
+		"outlook.com",
+		"hotmail.com",
+		"live.com",
+		"msn.com",
+		"yahoo.com",
+		"icloud.com",
+		"me.com",
+		"aol.com",
+		"proton.me",
+		"protonmail.com",
+	)
+)
+
+
+def internal_domains_for(addresses):
+	return {
+		address.partition("@")[2]
+		for address in addresses
+		if "@" in address and address.partition("@")[2] not in WEBMAIL_DOMAINS
+	}
+
+
+def is_lead_reply(sender, subject, internal_domains, internal_addresses=()):
+	"""A received email that a person outside the company actually wrote."""
+	address = parseaddr(str(sender or ""))[1].lower()
+	local, _, domain = address.partition("@")
+	if not domain or domain in internal_domains or address in internal_addresses or local in BOUNCE_SENDERS:
+		return False
+	subject = str(subject or "").strip().lower()
+	return not subject.startswith(BOUNCE_SUBJECTS + AUTO_REPLY_SUBJECTS)
 
 
 def _in(prefix, values):
@@ -118,7 +177,7 @@ def _in(prefix, values):
 
 EMAIL_SQL = """
 SELECT DATE(c.communication_date) AS day, c.sent_or_received AS direction,
-	c.sender AS sender, c.owner AS owner,
+	c.sender AS sender, c.owner AS owner, c.subject AS subject,
 	COALESCE(l.lead_owner, d.deal_owner, (
 		SELECT COALESCE(l2.lead_owner, d2.deal_owner)
 		FROM `tabCommunication Link` cl
@@ -145,7 +204,7 @@ WHERE c.communication_type = 'Communication'
 				AND cx.link_doctype IN ('CRM Lead', 'CRM Deal')
 		)
 	)
-GROUP BY DATE(c.communication_date), c.sent_or_received, c.sender, c.owner, record_owner
+GROUP BY DATE(c.communication_date), c.sent_or_received, c.sender, c.owner, c.subject, record_owner
 """
 
 CALL_SQL = """
@@ -220,25 +279,28 @@ def _email_added(data):
 	)
 
 
-def collect(sql, users, start, end, user_emails=None):
+def collect(sql, users, start, end, user_emails=None, since=None):
 	"""Yield (day, user, metric, amount) for scoped users; ``sql(query, params)`` -> dict rows."""
 	users = sorted(set(users))
 	if not users:
 		return
 	scoped = set(users)
-	params = _bounds(start, end)
+	params = _bounds(start, end, since)
 	user_sql, user_params = _in("user", users)
 	params_users = {**params, **user_params}
 	emails = {email.strip().lower(): user for email, user in (user_emails or {}).items() if email}
 	emails.update({user.lower(): user for user in users if "@" in user})
+	internal_domains = internal_domains_for(emails)
 
 	for row in sql(EMAIL_SQL, params):
 		if row.get("direction") == "Sent":
 			address = parseaddr(str(row.get("sender") or ""))[1].lower()
 			actor = emails.get(address) or row.get("owner")
 			metric = "emails_sent"
-		else:
+		elif is_lead_reply(row.get("sender"), row.get("subject"), internal_domains, emails):
 			actor, metric = row.get("record_owner"), "replies_received"
+		else:
+			continue
 		if actor in scoped:
 			yield _day(row["day"]), actor, metric, int(row.get("total") or 0)
 
@@ -265,12 +327,12 @@ def collect(sql, users, start, end, user_emails=None):
 		yield _day(row["day"]), row["actor"], "leads_moved_forward", int(row.get("total") or 0)
 
 
-def activity_metrics(sql, users, start, end, granularity, user_emails=None, include_reps=False):
+def activity_metrics(sql, users, start, end, granularity, user_emails=None, include_reps=False, since=None):
 	keys = bucket_keys(start, end, granularity)
 	buckets = {key: _empty() for key in keys}
 	reps = {user: _empty() for user in users}
 	totals = _empty()
-	for day, user, metric, amount in collect(sql, users, start, end, user_emails):
+	for day, user, metric, amount in collect(sql, users, start, end, user_emails, since):
 		if day is None or not start <= day <= end or user not in reps:
 			continue
 		buckets[bucket_start(day, granularity)][metric] += amount
@@ -280,6 +342,7 @@ def activity_metrics(sql, users, start, end, granularity, user_emails=None, incl
 		"from_date": start.isoformat(),
 		"to_date": end.isoformat(),
 		"granularity": granularity,
+		"since": since.isoformat(sep=" ", timespec="seconds") if since else None,
 		"metrics": list(METRICS),
 		"buckets": [{"bucket": key.isoformat(), **buckets[key]} for key in keys],
 		"totals": totals,
