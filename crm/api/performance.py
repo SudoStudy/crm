@@ -225,14 +225,26 @@ def get_activity_metrics(
 	to_date: str | None = None,
 	granularity: str = "day",
 	salesperson: str | None = None,
+	hours: int | None = None,
 ):
-	"""Aggregate activity counts per day/week/month; per-rep rows for managers only."""
-	from crm.performance.overview import activity_metrics, parse_range
+	"""Aggregate activity counts per day/week/month; per-rep rows for managers only.
+
+	``hours`` (24 or 72) gives a rolling window ending now instead of whole days."""
+	from datetime import timedelta
+
+	from crm.performance.overview import ROLLING_HOURS, activity_metrics, parse_range
 
 	users, manager, everyone = activity_scope(salesperson)
+	since = None
 	try:
+		if hours not in (None, ""):
+			if int(hours) not in ROLLING_HOURS:
+				raise ValueError("Hours must be 24 or 72")
+			now = frappe.utils.now_datetime().replace(microsecond=0)
+			since = now - timedelta(hours=int(hours))
+			from_date, to_date = since.date().isoformat(), now.date().isoformat()
 		start, end, granularity = parse_range(from_date, to_date, granularity)
-	except ValueError as error:
+	except (TypeError, ValueError) as error:
 		frappe.throw(str(error), frappe.ValidationError)
 	user_emails = {
 		row["email"]: row["name"]
@@ -249,6 +261,7 @@ def get_activity_metrics(
 		granularity,
 		user_emails=user_emails,
 		include_reps=manager,
+		since=since,
 	)
 	result["salesperson"] = "all" if everyone else users[0] if users else None
 	result["timezone"] = frappe.utils.get_system_timezone()
