@@ -141,8 +141,19 @@ def _is_closed(doctype: str, status: str | None) -> bool:
 	return status_type in CLOSED_STATUS_TYPES
 
 
-def _description(doctype: str, record) -> str:
-	link = get_url(f"/crm/{RECORDS[doctype]['route']}/{record.name}")
+def site_url() -> str:
+	"""The address people use for the CRM (sales.sudostudy.com), not the site's Frappe Cloud
+	host_name that get_url() returns. Taken from the current request when there is one."""
+	request = getattr(frappe.local, "request", None)
+	host = request.host if request else None
+	if not host:
+		return get_url()
+	proto = request.headers.get("X-Forwarded-Proto") or request.scheme
+	return f"{proto.split(',')[0].strip()}://{host.split(',')[0].strip()}"
+
+
+def _description(doctype: str, record, base_url: str | None = None) -> str:
+	link = f"{base_url or get_url()}/crm/{RECORDS[doctype]['route']}/{record.name}"
 	step = escape_html(record.get("next_step") or "")
 	return (
 		f"<p>{step}</p><p><a href='{link}'>{link}</a></p>" if step else f"<p><a href='{link}'>{link}</a></p>"
@@ -154,7 +165,7 @@ def _remove_events(events: list[str]):
 		frappe.delete_doc("Event", event, ignore_permissions=True, force=True)
 
 
-def sync_record(doctype: str, name: str):
+def sync_record(doctype: str, name: str, base_url: str | None = None):
 	"""Create, move or remove the follow-up Event of one lead or deal."""
 	config = RECORDS[doctype]
 	events = frappe.get_all(
@@ -183,7 +194,7 @@ def sync_record(doctype: str, name: str):
 
 	values = {
 		"subject": _("Call {0}").format(record.get("organization") or record.get("lead_name") or name),
-		"description": _description(doctype, record),
+		"description": _description(doctype, record, base_url),
 		"event_category": "Call",
 		"event_type": "Private",
 		"status": "Open",
@@ -207,9 +218,9 @@ def sync_record(doctype: str, name: str):
 	event.insert(ignore_permissions=True)
 
 
-def sync_record_job(doctype: str, name: str):
+def sync_record_job(doctype: str, name: str, base_url: str | None = None):
 	try:
-		sync_record(doctype, name)
+		sync_record(doctype, name, base_url)
 		frappe.db.commit()  # nosemgrep: frappe-semgrep-rules.rules.frappe-manual-commit
 	except Exception:
 		frappe.db.rollback()
@@ -222,6 +233,7 @@ def _enqueue(doctype: str, name: str):
 		queue="short",
 		doctype=doctype,
 		name=name,
+		base_url=site_url(),
 		job_id=f"crm-google-calendar::{doctype}::{name}",
 		deduplicate=True,
 		enqueue_after_commit=True,
@@ -247,7 +259,7 @@ def on_record_trash(doc, method=None):
 	_remove_events(events)
 
 
-def backfill_user(user: str):
+def backfill_user(user: str, base_url: str | None = None):
 	"""Push every open follow-up from today onwards owned by ``user``."""
 	for doctype, config in RECORDS.items():
 		if not frappe.get_meta(doctype).has_field("next_action_date"):
@@ -258,7 +270,7 @@ def backfill_user(user: str):
 			pluck="name",
 		)
 		for name in names:
-			sync_record_job(doctype, name)
+			sync_record_job(doctype, name, base_url)
 
 
 # --- Connecting a calendar ------------------------------------------------------
@@ -272,7 +284,7 @@ def _google_settings():
 
 
 def _redirect_uri() -> str:
-	return get_url(f"/api/method/{CALLBACK_METHOD}")
+	return f"{site_url()}/api/method/{CALLBACK_METHOD}"
 
 
 def _ensure_calendar(user: str) -> str:
@@ -374,6 +386,7 @@ def callback(code: str | None = None, state: str | None = None, error: str | Non
 		backfill_user,
 		queue="long",
 		user=pending["user"],
+		base_url=site_url(),
 		job_id=f"crm-google-calendar-backfill::{pending['user']}",
 		deduplicate=True,
 		enqueue_after_commit=True,

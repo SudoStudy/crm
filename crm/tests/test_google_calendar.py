@@ -1,4 +1,5 @@
 from datetime import date, datetime, time
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import MagicMock, patch
 
@@ -60,6 +61,19 @@ class TestEventTimes(TestCase):
 		self.assertEqual(times["all_day"], 1)
 		self.assertEqual(times["starts_on"], datetime(2026, 12, 11))
 		self.assertEqual(times["ends_on"], datetime(2026, 12, 12))
+
+
+class TestSiteUrl(TestCase):
+	def test_uses_the_address_the_user_is_on(self):
+		request = SimpleNamespace(
+			host="sales.sudostudy.com", scheme="http", headers={"X-Forwarded-Proto": "https"}
+		)
+		with patch.object(frappe.local, "request", request, create=True):
+			self.assertEqual(google_calendar.site_url(), "https://sales.sudostudy.com")
+			self.assertEqual(
+				google_calendar._redirect_uri(),
+				"https://sales.sudostudy.com/api/method/crm.api.google_calendar.callback",
+			)
 
 
 class TestFollowUpSync(FrappeTestCase):
