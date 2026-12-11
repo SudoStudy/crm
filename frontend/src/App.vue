@@ -15,7 +15,7 @@ import NotPermitted from '@/pages/NotPermitted.vue'
 import DoctypeModals from '@/components/Modals/DoctypeModals.vue'
 import { Dialogs } from '@/utils/dialogs'
 import { sessionStore } from '@/stores/session'
-import { FrappeUIProvider, setConfig, useTheme } from 'frappe-ui'
+import { FrappeUIProvider, setConfig, toast, useTheme } from 'frappe-ui'
 import { computed, defineAsyncComponent, provide } from 'vue'
 
 const session = sessionStore()
@@ -39,6 +39,23 @@ const Layout = computed(() => {
     return DesktopLayout
   }
 })
+
+// Back from connecting Google Calendar (crm.api.google_calendar.callback)
+const calendarResult = new URLSearchParams(window.location.search).get(
+  'google_calendar',
+)
+if (calendarResult) {
+  if (calendarResult === 'connected') {
+    toast.success(
+      __('Google Calendar connected. Your follow-ups will appear shortly.'),
+    )
+  } else {
+    toast.error(__('Could not connect Google Calendar. Please try again.'))
+  }
+  const url = new URL(window.location.href)
+  url.searchParams.delete('google_calendar')
+  window.history.replaceState(window.history.state, '', url)
+}
 
 setConfig('systemTimezone', window.timezone?.system || null)
 setConfig('localTimezone', window.timezone?.user || null)
