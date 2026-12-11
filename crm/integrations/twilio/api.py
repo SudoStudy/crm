@@ -374,6 +374,7 @@ def update_call_status_info(**kwargs):
 	# receives "in-progress".
 	if not is_stale_leg_status(parent_call_sid, args.CallStatus):
 		update_call_log(parent_call_sid, status=args.CallStatus)
+	record_answering_agent(parent_call_sid, args.To, args.CallStatus)
 
 	call_info = {
 		"ParentCallSid": args.ParentCallSid,
@@ -390,6 +391,19 @@ def update_call_status_info(**kwargs):
 	except Exception as exc:
 		frappe.log_error(title=_("Failed to update Twilio call status"))
 		raise exc
+
+
+def record_answering_agent(call_sid, leg_to, leg_status):
+	"""Set the call log's receiver to the agent whose browser leg answered an incoming call."""
+	if leg_status not in ("in-progress", "completed") or not str(leg_to or "").startswith("client:"):
+		return
+	identity = leg_to.replace("client:", "", 1).strip()
+	agent = Twilio.emailid_from_identity(identity) if identity else ""
+	if not agent or not frappe.db.exists("User", agent):
+		return
+	if frappe.db.get_value("CRM Call Log", call_sid, "type") != "Incoming":
+		return
+	frappe.db.set_value("CRM Call Log", call_sid, "receiver", agent, update_modified=False)
 
 
 def get_datetime_from_timestamp(timestamp):

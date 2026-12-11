@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createApp, defineComponent, h, nextTick } from 'vue'
 
-const mocks = vi.hoisted(() => ({ device: null }))
+const mocks = vi.hoisted(() => ({ device: null, context: null }))
 vi.mock('@twilio/voice-sdk', () => ({
   Device: class {
     constructor() {
@@ -22,6 +22,7 @@ vi.mock('@twilio/voice-sdk', () => ({
     }
   },
 }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push() {} }) }))
 vi.mock('@/composables/doctypeModal', () => ({
   useDoctypeModal: () => ({ showModal() {} }),
 }))
@@ -32,7 +33,10 @@ vi.mock('frappe-ui/frappe', () => ({
 vi.mock('frappe-ui', () => ({
   Avatar: { render: () => null },
   call: async () => ({ token: 'test-only' }),
-  createResource: () => ({ fetch() {} }),
+  createResource: (options) => ({
+    loading: false,
+    fetch: () => options.onSuccess?.(mocks.context),
+  }),
 }))
 vi.mock('@/components/CountUpTimer.vue', () => ({
   default: defineComponent({
@@ -71,6 +75,7 @@ describe('Twilio incoming-call registration', () => {
     await nextTick()
   })
   afterEach(() => {
+    mocks.context = null
     app.unmount()
     root.remove()
     vi.useRealTimers()
@@ -103,5 +108,48 @@ describe('Twilio incoming-call registration', () => {
     await nextTick()
     expect(root.textContent).toContain('Incoming call')
     expect(root.textContent).toContain('Accept')
+  })
+
+  it('shows the number and the lead behind it', async () => {
+    mocks.context = {
+      number: '+442079460123',
+      display_number: '+44 20 7946 0123',
+      name: 'Shane Hannah',
+      record: {
+        doctype: 'CRM Lead',
+        name: 'CRM-LEAD-1',
+        organization: 'Villiers School',
+        status: '2. Contacted',
+        owner_name: 'Nimra Nasir',
+        next_step: 'Call back about IB marking',
+      },
+    }
+    const call = { parameters: { From: '+442079460123' }, on: vi.fn() }
+    mocks.device.emit('incoming', call)
+    await nextTick()
+    const text = root.textContent
+    expect(text).toContain('+44 20 7946 0123')
+    expect(text).toContain('Shane Hannah')
+    expect(text).toContain('Villiers School')
+    expect(text).toContain('Nimra Nasir')
+    expect(text).toContain('Call back about IB marking')
+    expect(text).toContain('Open lead')
+  })
+
+  it('offers to create a lead for an unknown number', async () => {
+    mocks.context = {
+      number: '+15550100',
+      display_number: '+15550100',
+      name: null,
+      record: null,
+    }
+    mocks.device.emit('incoming', {
+      parameters: { From: '+15550100' },
+      on: vi.fn(),
+    })
+    await nextTick()
+    expect(root.textContent).toContain('+15550100')
+    expect(root.textContent).toContain('not in the CRM')
+    expect(root.textContent).toContain('Create lead')
   })
 })

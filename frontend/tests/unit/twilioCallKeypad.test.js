@@ -11,6 +11,7 @@ vi.mock('@twilio/voice-sdk', () => ({
     }
   },
 }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push() {} }) }))
 vi.mock('@/composables/doctypeModal', () => ({
   useDoctypeModal: () => ({ showModal() {} }),
 }))

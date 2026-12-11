@@ -309,8 +309,9 @@ class TwilioCallDetails:
 			caller = Twilio.emailid_from_identity(identity) if identity else ""
 		else:
 			owners = get_twilio_number_owners(to_number)
-			attender = get_the_call_attender(owners, from_number)
-			receiver = attender["name"] if attender else ""
+			attenders = get_the_call_attenders(owners, from_number)
+			# Several browsers ring at once; whoever answers is recorded when their leg connects.
+			receiver = attenders[0]["name"] if len(attenders) == 1 else ""
 
 		return {
 			"type": direction,
