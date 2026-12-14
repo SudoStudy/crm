@@ -133,7 +133,6 @@ class TestCallContext(FrappeTestCase):
 		details = MagicMock()
 		details.to_dict.return_value = {
 			"id": sid,
-			"name": sid,
 			"type": "Outgoing",
 			"status": "Initiated",
 			"from": "+16690000000",
