@@ -146,18 +146,14 @@
                 </div>
               </Tooltip>
               <div class="flex gap-1.5">
-                <Button
+                <CallNumberMenu
                   v-if="callEnabled"
-                  :tooltip="__('Make a Call')"
-                  :icon="PhoneIcon"
-                  @click="
-                    () =>
-                      doc.mobile_no
-                        ? makeCall(doc.mobile_no)
-                        : toast.error(
-                            __('Please set a mobile number to make calls'),
-                          )
-                  "
+                  :numbers="[
+                    { label: __('Mobile'), number: doc.mobile_no },
+                    { label: __('Phone'), number: doc.phone },
+                  ]"
+                  doctype="CRM Lead"
+                  :docname="leadId"
                 />
 
                 <Button
@@ -283,6 +279,7 @@ import FilesUploader from '@/components/FilesUploader/FilesUploader.vue'
 import SidePanelLayout from '@/components/SidePanelLayout.vue'
 import SLASection from '@/components/SLASection.vue'
 import CustomActions from '@/components/CustomActions.vue'
+import CallNumberMenu from '@/components/Telephony/CallNumberMenu.vue'
 import ConvertToDealModal from '@/components/Modals/ConvertToDealModal.vue'
 import {
   openWebsite,
@@ -542,7 +539,11 @@ function communicationCommands() {
       title: 'Make a call',
       group: 'Lead',
       icon: 'phone',
-      perform: () => makeCall(doc.value.mobile_no),
+      perform: () =>
+        makeCall(doc.value.mobile_no, {
+          doctype: 'CRM Lead',
+          name: props.leadId,
+        }),
     })
   }
   return commands

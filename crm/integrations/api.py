@@ -290,7 +290,9 @@ def _call_history(doctype: str, docname: str):
 
 
 @frappe.whitelist()
-def get_call_context(phone_number: str):
+def get_call_context(
+	phone_number: str, reference_doctype: str | None = None, reference_docname: str | None = None
+):
 	"""Who is on the other end of a call and where things stand with them, for the call popup."""
 	if frappe.session.user == "Guest":
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
@@ -303,7 +305,15 @@ def get_call_context(phone_number: str):
 	if parsed.get("is_valid"):
 		context["display_number"] = parsed["formats"]["international"]
 
-	found, doctype, docname = _record_for_number(phone_number)
+	if (
+		reference_doctype in CALL_CONTEXT_FIELDS
+		and reference_docname
+		and frappe.db.exists(reference_doctype, reference_docname)
+	):
+		# Dialled from a lead/deal page: show that record even if the number isn't saved on it.
+		found, doctype, docname = {}, reference_doctype, reference_docname
+	else:
+		found, doctype, docname = _record_for_number(phone_number)
 	if not doctype or not frappe.has_permission(doctype, "read", docname):
 		return context
 	context["name"] = found.get("full_name") or None

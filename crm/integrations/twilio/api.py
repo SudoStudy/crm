@@ -56,16 +56,16 @@ def generate_access_token():
 def voice(**kwargs):
 	"""This is a webhook called by twilio to get instructions when the voice call request comes to twilio server."""
 
-	def _get_caller_number(caller):
-		identity = caller.replace("client:", "").strip()
-		user = Twilio.emailid_from_identity(identity)
-		return frappe.db.get_value("CRM Telephony Agent", user, "twilio_number")
+	def _get_caller(caller):
+		identity = (caller or "").replace("client:", "").strip()
+		return Twilio.emailid_from_identity(identity)
 
 	args = frappe._dict(kwargs)
 	twilio = validate_twilio_request(args, require_application_sid=True)
 
 	# Generate TwiML instructions to make a call
-	from_number = _get_caller_number(args.Caller)
+	agent = _get_caller(args.Caller)
+	from_number = frappe.db.get_value("CRM Telephony Agent", agent, "twilio_number")
 	if not from_number:
 		resp = VoiceResponse()
 		resp.say(_("Your account is not configured with a phone number. Please contact your administrator."))
@@ -73,7 +73,7 @@ def voice(**kwargs):
 
 	call_details = TwilioCallDetails(args, call_from=from_number)
 	try:
-		create_call_log(call_details)
+		create_call_log(call_details, reference=requested_reference(args, agent))
 	except Exception:
 		frappe.db.rollback()
 		frappe.log_error(title="Error while creating Twilio call log")
@@ -268,14 +268,35 @@ def _call_failed_response():
 	return resp
 
 
-def create_call_log(call_details: TwilioCallDetails):
+CALL_REFERENCE_DOCTYPES = ("CRM Lead", "CRM Deal")
+
+
+def requested_reference(args, agent):
+	"""The lead/deal the agent dialled from (sent with the call as ReferenceDoctype/Docname).
+
+	Lets a call to a number that isn't saved on the record (e.g. a school's other line)
+	still land on that record. Ignored unless the agent can read the record."""
+	doctype, docname = args.get("ReferenceDoctype"), args.get("ReferenceDocname")
+	if doctype not in CALL_REFERENCE_DOCTYPES or not docname or not agent:
+		return None
+	if not frappe.db.exists(doctype, docname):
+		return None
+	if not frappe.has_permission(doctype, "read", docname, user=agent):
+		return None
+	return doctype, docname
+
+
+def create_call_log(call_details: TwilioCallDetails, reference=None):
 	details = call_details.to_dict()
 
 	call_log = frappe.get_doc({**details, "doctype": "CRM Call Log", "telephony_medium": "Twilio"})
 
 	# link call log with lead/deal
-	contact_number = details.get("from") if details.get("type") == "Incoming" else details.get("to")
-	link(contact_number, call_log)
+	if reference:
+		call_log.link_with_reference_doc(*reference)
+	else:
+		contact_number = details.get("from") if details.get("type") == "Incoming" else details.get("to")
+		link(contact_number, call_log)
 
 	call_log.save(ignore_permissions=True)
 	# Commit on purpose: webhook must persist the log before Twilio's next callback arrives
