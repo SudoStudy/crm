@@ -328,10 +328,12 @@ const contact = ref({
 
 const emptyContext = () => ({ number: '', display_number: '', record: null })
 const callContext = ref(emptyContext())
+const callReference = ref(null)
 
 // Look the number up afresh on every call: the lead may have changed (or been
 // created) since the last call with the same number.
-function setCallNumber(value) {
+function setCallNumber(value, reference = null) {
+  callReference.value = reference
   phoneNumber.value = value || ''
   callContext.value = { ...emptyContext(), number: phoneNumber.value }
   contact.value = { full_name: '', image: '', mobile_no: phoneNumber.value }
@@ -342,7 +344,11 @@ function setCallNumber(value) {
 const getCallContext = createResource({
   url: 'crm.integrations.api.get_call_context',
   makeParams() {
-    return { phone_number: phoneNumber.value }
+    return {
+      phone_number: phoneNumber.value,
+      reference_doctype: callReference.value?.doctype,
+      reference_docname: callReference.value?.name,
+    }
   },
   onSuccess(data) {
     if (!data || data.number !== phoneNumber.value) return
@@ -633,15 +639,23 @@ function handleDisconnectedIncomingCall() {
   counterUp.value.stop()
 }
 
-async function makeOutgoingCall(number) {
-  setCallNumber(number)
+async function makeOutgoingCall(number, reference = null) {
+  setCallNumber(number, reference)
 
   if (device) {
     log.value = `Attempting to call ${number} ...`
 
     try {
       _call = await device.connect({
-        params: { To: number },
+        params: {
+          To: number,
+          ...(reference?.doctype && reference?.name
+            ? {
+                ReferenceDoctype: reference.doctype,
+                ReferenceDocname: reference.name,
+              }
+            : {}),
+        },
       })
 
       showCallPopup.value = true

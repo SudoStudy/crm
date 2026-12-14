@@ -61,6 +61,7 @@ const isDefaultMedium = ref(false)
 
 const show = ref(false)
 const mobileNumber = ref('')
+const callReference = ref(null)
 
 const enabledIntegrations = computed(() =>
   [
@@ -69,7 +70,8 @@ const enabledIntegrations = computed(() =>
   ].filter(({ key }) => isEnabled(key)),
 )
 
-function makeCall(number) {
+function makeCall(number, reference = null) {
+  callReference.value = reference
   if (enabledIntegrations.value.length > 1 && !defaultCallingMedium.value) {
     mobileNumber.value = number
     show.value = true
@@ -91,7 +93,7 @@ function makeCallUsing() {
   }
 
   if (callMedium.value === 'Twilio') {
-    twilio.value.makeOutgoingCall(mobileNumber.value)
+    twilio.value.makeOutgoingCall(mobileNumber.value, callReference.value)
   }
 
   if (callMedium.value === 'Exotel') {

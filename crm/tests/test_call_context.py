@@ -1,4 +1,5 @@
 import random
+from unittest.mock import MagicMock
 
 import frappe
 
@@ -108,6 +109,38 @@ class TestCallContext(FrappeTestCase):
 		self.assertIsNone(context["record"])
 		self.assertIsNone(context["name"])
 		self.assertIsNone(get_call_context("")["record"])
+
+	def test_other_number_dialled_from_lead_shows_that_lead(self):
+		other = random_uk_number()
+		context = get_call_context(other, "CRM Lead", self.lead.name)
+		self.assertEqual(context["record"]["name"], self.lead.name)
+		self.assertIsNone(get_call_context(other, "CRM Lead", "CRM-LEAD-missing")["record"])
+
+	def test_requested_reference_needs_a_readable_lead_or_deal(self):
+		args = frappe._dict(ReferenceDoctype="CRM Lead", ReferenceDocname=self.lead.name)
+		self.assertEqual(twilio_api.requested_reference(args, "Administrator"), ("CRM Lead", self.lead.name))
+		self.assertIsNone(twilio_api.requested_reference(args, "Guest"))
+		self.assertIsNone(twilio_api.requested_reference(args, None))
+		for bad in (
+			{"ReferenceDoctype": "User", "ReferenceDocname": "Administrator"},
+			{"ReferenceDoctype": "CRM Lead", "ReferenceDocname": "CRM-LEAD-missing"},
+			{},
+		):
+			self.assertIsNone(twilio_api.requested_reference(frappe._dict(bad), "Administrator"))
+
+	def test_call_to_other_number_is_logged_on_the_lead(self):
+		sid = "CA" + frappe.generate_hash(length=16)
+		details = MagicMock()
+		details.to_dict.return_value = {
+			"id": sid,
+			"name": sid,
+			"type": "Outgoing",
+			"status": "Initiated",
+			"from": "+16690000000",
+			"to": random_uk_number(),
+		}
+		log = twilio_api.create_call_log(details, reference=("CRM Lead", self.lead.name))
+		self.assertTrue(log.has_link("CRM Lead", self.lead.name))
 
 	def test_guest_is_refused(self):
 		with self.set_user("Guest"), self.assertRaises(frappe.PermissionError):
