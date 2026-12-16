@@ -369,10 +369,6 @@ def is_stale_status(current_status, leg_status):
 	return False
 
 
-def is_stale_leg_status(call_sid, leg_status):
-	return is_stale_status(frappe.db.get_value("CRM Call Log", call_sid, "status"), leg_status)
-
-
 def get_twilio_settings():
 	return frappe.get_single("CRM Twilio Settings")
 

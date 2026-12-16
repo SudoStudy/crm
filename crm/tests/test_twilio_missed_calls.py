@@ -219,11 +219,16 @@ class TestMissedCallTracking(FrappeTestCase):
 
 
 class TestStaleLegStatus(FrappeTestCase):
-	@patch.object(api.frappe.db, "get_value", return_value="In Progress")
-	def test_unanswered_sibling_leg_does_not_overwrite_answered_call(self, _):
-		self.assertTrue(api.is_stale_leg_status("CA1", "canceled"))
-		self.assertFalse(api.is_stale_leg_status("CA1", "completed"))
+	def test_unanswered_sibling_leg_does_not_overwrite_answered_call(self):
+		self.assertTrue(api.is_stale_status("In Progress", "canceled"))
+		self.assertFalse(api.is_stale_status("In Progress", "completed"))
 
-	@patch.object(api.frappe.db, "get_value", return_value="Ringing")
-	def test_first_unanswered_status_still_applies(self, _):
-		self.assertFalse(api.is_stale_leg_status("CA1", "no-answer"))
+	def test_first_unanswered_status_still_applies(self):
+		self.assertFalse(api.is_stale_status("Ringing", "no-answer"))
+
+	def test_early_status_never_undoes_an_ended_one(self):
+		for current in ("Failed", "Completed", "No Answer", "Busy", "Canceled", "In Progress"):
+			for early in ("initiated", "ringing", "queued"):
+				self.assertTrue(api.is_stale_status(current, early), (current, early))
+		self.assertFalse(api.is_stale_status("Initiated", "ringing"))
+		self.assertFalse(api.is_stale_status("Initiated", "failed"))
