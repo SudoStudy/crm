@@ -330,6 +330,11 @@ def update_call_log(call_sid, status=None):
 		# Lock the row so concurrent callbacks save one after another instead of
 		# failing with TimestampMismatchError.
 		call_log = frappe.get_doc("CRM Call Log", call_sid, for_update=True)
+		# Decide on the locked row: a check before the lock could read a status that a
+		# concurrent callback is about to replace, and then undo it.
+		if status and is_stale_status(call_log.status, status):
+			frappe.db.commit()  # release the row lock
+			return call_log
 		call_log.status = TwilioCallDetails.get_call_status(status or call_details.status)
 		call_log.duration = call_details.duration
 		call_log.start_time = get_datetime_from_timestamp(call_details.start_time)
@@ -354,15 +359,18 @@ PROGRESS_LEG_STATUSES = ("queued", "initiated", "ringing")
 ENDED_CALL_STATUSES = (*FINAL_CALL_STATUSES, "Failed", "Busy", "Canceled")
 
 
-def is_stale_leg_status(call_sid, leg_status):
+def is_stale_status(current_status, leg_status):
+	"""Whether a leg callback must not overwrite the call log's current status."""
 	leg_status = (leg_status or "").lower()
 	if leg_status in UNANSWERED_LEG_STATUSES:
-		stale_after = FINAL_CALL_STATUSES
-	elif leg_status in PROGRESS_LEG_STATUSES:
-		stale_after = ENDED_CALL_STATUSES
-	else:
-		return False
-	return frappe.db.get_value("CRM Call Log", call_sid, "status") in stale_after
+		return current_status in FINAL_CALL_STATUSES
+	if leg_status in PROGRESS_LEG_STATUSES:
+		return current_status in ENDED_CALL_STATUSES
+	return False
+
+
+def is_stale_leg_status(call_sid, leg_status):
+	return is_stale_status(frappe.db.get_value("CRM Call Log", call_sid, "status"), leg_status)
 
 
 def get_twilio_settings():
@@ -404,8 +412,8 @@ def update_call_status_info(**kwargs):
 	# Always relay the status to the browser, even if saving the call log failed:
 	# the call UI only shows the in-call controls (keypad, mute, notes) after it
 	# receives "in-progress".
-	if not is_stale_leg_status(parent_call_sid, args.CallStatus):
-		update_call_log(parent_call_sid, status=args.CallStatus)
+	# update_call_log ignores statuses that would undo a later one (see is_stale_status).
+	update_call_log(parent_call_sid, status=args.CallStatus)
 	record_answering_agent(parent_call_sid, args.To, args.CallStatus)
 	# Keep who answered even if relaying the status below fails and rolls back the request.
 	frappe.db.commit()  # nosemgrep
