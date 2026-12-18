@@ -326,3 +326,21 @@ class TestRegionRouting(FrappeTestCase):
 		xml, record = self.second_round(dial_status="completed")
 		self.assertIn("<Hangup", xml)
 		record.assert_not_called()
+
+	def test_unknown_callers_missed_call_goes_to_their_regions_agent(self):
+		def get_all(doctype, filters=None, **kwargs):
+			if doctype == "CRM Telephony Agent":
+				region = (filters or {}).get("incoming_region")
+				return {"Europe": ["eu@x.com"], None: ["first@x.com", "eu@x.com"]}.get(region, [])
+			return []
+
+		with patch.object(api.frappe, "get_all", side_effect=get_all):
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+442079460123", "to": NUMBER}, None), "eu@x.com"
+			)
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+14155550123", "to": NUMBER}, None), "first@x.com"
+			)
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+971501234567", "to": NUMBER}, None), "first@x.com"
+			)
