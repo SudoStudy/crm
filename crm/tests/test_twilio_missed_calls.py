@@ -5,7 +5,12 @@ from unittest.mock import patch
 import frappe
 
 from crm.integrations.twilio import api, twilio_handler
-from crm.integrations.twilio.twilio_handler import Twilio, get_the_call_attenders
+from crm.integrations.twilio.twilio_handler import (
+	Twilio,
+	caller_region,
+	first_round_attenders,
+	get_the_call_attenders,
+)
 from crm.tests import CRMTestCase as FrappeTestCase
 
 ACCOUNT = "ACtest"
@@ -186,7 +191,15 @@ class TestMissedCallTracking(FrappeTestCase):
 		self.assertTrue(task.title.startswith("Voicemail"))
 		self.assertIn("17 second voicemail", task.description)
 
+	def test_caller_record_owner_finds_primary_and_secondary_numbers(self):
+		self.assertEqual(twilio_handler.caller_record_owner(self.caller), self.owner)
+		self.lead.db_set({"mobile_no": None, "phone": self.caller})
+		self.assertEqual(twilio_handler.caller_record_owner(self.caller), self.owner)
+		self.lead.db_set("lead_owner", None)
+		self.assertIsNone(twilio_handler.caller_record_owner(self.caller))
+
 	def test_unknown_caller_goes_to_an_agent_on_the_number(self):
+		self.lead.db_set("mobile_no", None)
 		self.call.links = []
 		# `receiver` is just the first browser that rang; it must not decide the assignee.
 		self.call.receiver = "Administrator"
@@ -232,3 +245,131 @@ class TestStaleLegStatus(FrappeTestCase):
 				self.assertTrue(api.is_stale_status(current, early), (current, early))
 		self.assertFalse(api.is_stale_status("Initiated", "ringing"))
 		self.assertFalse(api.is_stale_status("Initiated", "failed"))
+
+
+REGIONAL = [
+	{"name": "us@x.com", "call_receiving_device": "Computer", "incoming_region": "US & Canada"},
+	{"name": "eu@x.com", "call_receiving_device": "Computer", "incoming_region": "Europe"},
+	{"name": "boss@x.com", "call_receiving_device": "Computer", "incoming_region": None},
+	{"name": "rep@x.com", "call_receiving_device": "Computer", "incoming_region": ""},
+]
+
+
+class TestRegionRouting(FrappeTestCase):
+	def first(self, caller, browsers=REGIONAL, owner=None):
+		return sorted(a["name"] for a in first_round_attenders(browsers, caller, owner))
+
+	def test_caller_region(self):
+		self.assertEqual(caller_region("+14155550123"), "US & Canada")
+		self.assertEqual(caller_region("+14165550123"), "US & Canada")  # Toronto
+		self.assertEqual(caller_region("+442079460123"), "Europe")
+		self.assertEqual(caller_region("+33142685300"), "Europe")
+		self.assertIsNone(caller_region("+18765550123"))  # Jamaica shares +1
+		self.assertIsNone(caller_region("+971501234567"))
+		self.assertIsNone(caller_region("anonymous"))
+		self.assertIsNone(caller_region(None))
+
+	def test_only_the_regions_agent_rings_first(self):
+		self.assertEqual(self.first("+14155550123"), ["us@x.com"])
+		self.assertEqual(self.first("+442079460123"), ["eu@x.com"])
+
+	def test_lead_owner_rings_first_whatever_the_region(self):
+		for caller in ("+14155550123", "+442079460123", "+971501234567"):
+			self.assertEqual(self.first(caller, owner="rep@x.com"), ["rep@x.com"])
+		self.assertEqual(self.first("+14155550123", owner="eu@x.com"), ["eu@x.com"])
+
+	def test_owner_who_takes_no_calls_here_falls_back_to_the_region(self):
+		self.assertEqual(self.first("+14155550123", owner="left@x.com"), ["us@x.com"])
+		self.assertEqual(len(self.first("+971501234567", owner="left@x.com")), len(REGIONAL))
+
+	def test_failed_owner_lookup_does_not_drop_the_call(self):
+		with (
+			patch.object(twilio_handler, "get_record_owner", side_effect=Exception("db")),
+			patch.object(twilio_handler.frappe, "log_error") as log_error,
+		):
+			self.assertIsNone(twilio_handler.caller_record_owner("+14155550123"))
+		log_error.assert_called_once()
+
+	def test_other_callers_ring_everyone(self):
+		everyone = sorted(a["name"] for a in REGIONAL)
+		for caller in ("+971501234567", "+18765550123", "anonymous", ""):
+			self.assertEqual(self.first(caller), everyone)
+
+	def test_uncovered_region_rings_everyone(self):
+		no_eu = [a for a in REGIONAL if a["name"] != "eu@x.com"]
+		self.assertEqual(self.first("+442079460123", no_eu), sorted(a["name"] for a in no_eu))
+
+	def test_first_round_hands_over_to_everyone(self):
+		t = fake_twilio()
+		with (
+			patch.object(twilio_handler.Twilio, "connect", return_value=t),
+			patch.object(
+				twilio_handler, "get_twilio_number_owners", return_value={a["name"]: a for a in REGIONAL}
+			),
+			patch.object(twilio_handler, "get_record_owner", side_effect={"+14155550199": "rep@x.com"}.get),
+		):
+			regional = twilio_handler.IncomingCall("+14155550123", NUMBER).process().to_xml()
+			owned = twilio_handler.IncomingCall("+14155550199", NUMBER).process().to_xml()
+			other = twilio_handler.IncomingCall("+971501234567", NUMBER).process().to_xml()
+		for xml, agent in ((regional, "us(at)x.com"), (owned, "rep(at)x.com")):
+			self.assertEqual(xml.count("<Client"), 1)
+			self.assertIn(agent, xml)
+			self.assertIn("ring_everyone=1", xml)
+			self.assertIn('timeout="20"', xml)
+		self.assertEqual(other.count("<Client"), 4)
+		self.assertNotIn("ring_everyone", other)
+		self.assertIn('timeout="25"', other)
+
+	def second_round(self, call_status="in-progress", dial_status="no-answer"):
+		with (
+			patch.object(api, "validate_twilio_request", return_value=fake_twilio()),
+			patch.object(api, "get_twilio_number_owners", return_value={a["name"]: a for a in REGIONAL}),
+			patch.object(api, "record_missed_call") as record,
+		):
+			resp = api.handle_missed_call(
+				AccountSid=ACCOUNT,
+				CallSid="CAx",
+				From="+14155550123",
+				To=NUMBER,
+				CallStatus=call_status,
+				DialCallStatus=dial_status,
+				ring_everyone="1",
+			)
+		return resp.get_data(as_text=True), record
+
+	def test_unanswered_first_round_rings_everyone_then_voicemail(self):
+		xml, record = self.second_round()
+		self.assertEqual(xml.count("<Client"), 4)
+		self.assertNotIn("ring_everyone", xml)  # the second round ends in voicemail
+		record.assert_not_called()
+
+	def test_caller_who_hung_up_is_not_rung_again(self):
+		xml, record = self.second_round(call_status="completed")
+		self.assertNotIn("<Client", xml)
+		record.assert_called_once()
+
+	def test_answered_first_round_hangs_up(self):
+		xml, record = self.second_round(dial_status="completed")
+		self.assertIn("<Hangup", xml)
+		record.assert_not_called()
+
+	def test_unknown_callers_missed_call_goes_to_their_regions_agent(self):
+		def get_all(doctype, filters=None, **kwargs):
+			if doctype == "CRM Telephony Agent":
+				region = (filters or {}).get("incoming_region")
+				return {"Europe": ["eu@x.com"], None: ["first@x.com", "eu@x.com"]}.get(region, [])
+			return []
+
+		with (
+			patch.object(api.frappe, "get_all", side_effect=get_all),
+			patch.object(api, "caller_record_owner", return_value=None),
+		):
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+442079460123", "to": NUMBER}, None), "eu@x.com"
+			)
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+14155550123", "to": NUMBER}, None), "first@x.com"
+			)
+			self.assertEqual(
+				api.get_missed_call_assignee({"from": "+971501234567", "to": NUMBER}, None), "first@x.com"
+			)

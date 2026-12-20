@@ -7,7 +7,15 @@ from werkzeug.wrappers import Response
 
 from crm.integrations.api import get_contact_by_phone_number
 
-from .twilio_handler import IncomingCall, Twilio, TwilioCallDetails
+from .twilio_handler import (
+	IncomingCall,
+	Twilio,
+	TwilioCallDetails,
+	caller_record_owner,
+	caller_region,
+	get_the_call_attenders,
+	get_twilio_number_owners,
+)
 
 
 def validate_twilio_request(args, require_application_sid: bool = False):
@@ -119,8 +127,23 @@ def handle_missed_call(**kwargs):
 		resp.hangup()
 		return Response(resp.to_xml(), mimetype="text/xml")
 
+	# The lead owner or the caller's region rang first and nobody answered: ring every
+	# agent, unless the caller has already hung up.
+	if args.ring_everyone and args.CallStatus not in ENDED_PARENT_STATUSES:
+		everyone = everyone_to_ring(args.To, args.From)
+		if everyone:
+			return Response(twilio.generate_twilio_client_response(everyone).to_xml(), mimetype="text/xml")
+
 	record_missed_call(args.CallSid)
 	return Response(twilio.generate_voicemail_response().to_xml(), mimetype="text/xml")
+
+
+ENDED_PARENT_STATUSES = ("completed", "canceled", "busy", "failed", "no-answer")
+
+
+def everyone_to_ring(twilio_number, caller):
+	attenders = get_the_call_attenders(get_twilio_number_owners(twilio_number or ""), caller)
+	return [Twilio.safe_identity(a["name"]) for a in attenders if a["call_receiving_device"] == "Computer"]
 
 
 # Twilio posts the voicemail recording here once it is ready.
@@ -237,7 +260,8 @@ def get_call_reference(call_log):
 
 
 def get_missed_call_assignee(call_log, reference):
-	"""Record owner, else a sales manager on the number, else the first agent on it.
+	"""Record owner, else the agent covering the caller's region, else a sales manager on the
+	number, else the first agent on it.
 
 	Not `call_log.receiver`: every browser rings, so that is just whichever agent was listed first."""
 	if reference:
@@ -245,6 +269,21 @@ def get_missed_call_assignee(call_log, reference):
 		owner = frappe.db.get_value(*reference, owner_field)
 		if owner:
 			return owner
+	# The log only links primary numbers; the owner who rang first may come from a lead's
+	# secondary number.
+	owner = caller_record_owner(call_log.get("from"))
+	if owner:
+		return owner
+	# An unknown caller from a covered region goes to that region's agent.
+	region = caller_region(call_log.get("from"))
+	regional = region and frappe.get_all(
+		"CRM Telephony Agent",
+		filters={"twilio_number": call_log.get("to"), "incoming_region": region},
+		pluck="user",
+		order_by="creation asc",
+	)
+	if regional:
+		return regional[0]
 	agents = frappe.get_all(
 		"CRM Telephony Agent",
 		filters={"twilio_number": call_log.get("to")},

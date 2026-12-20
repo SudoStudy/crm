@@ -1,4 +1,5 @@
 import frappe
+import phonenumbers
 from frappe import _
 from frappe.utils.password import get_decrypted_password
 from twilio.jwt.access_token import AccessToken
@@ -6,9 +7,73 @@ from twilio.jwt.access_token.grants import VoiceGrant
 from twilio.rest import Client as TwilioClient
 from twilio.twiml.voice_response import Dial, VoiceResponse
 
+from crm.integrations.api import get_record_owner
+
 from .utils import get_public_url, merge_dicts
 
 RING_TIMEOUT_SECONDS = 25
+# When the lead owner's or region's round is followed by a ring-everyone round, keep the
+# caller's total wait before voicemail reasonable.
+FIRST_ROUND_TIMEOUT_SECONDS = 20
+
+# CRM Telephony Agent.incoming_region -> ISO country codes of callers it covers.
+CALLER_REGIONS = {
+	"US & Canada": {"US", "CA"},
+	"Europe": {
+		"AD",
+		"AL",
+		"AT",
+		"AX",
+		"BA",
+		"BE",
+		"BG",
+		"BY",
+		"CH",
+		"CY",
+		"CZ",
+		"DE",
+		"DK",
+		"EE",
+		"ES",
+		"FI",
+		"FO",
+		"FR",
+		"GB",
+		"GG",
+		"GI",
+		"GR",
+		"HR",
+		"HU",
+		"IE",
+		"IM",
+		"IS",
+		"IT",
+		"JE",
+		"LI",
+		"LT",
+		"LU",
+		"LV",
+		"MC",
+		"MD",
+		"ME",
+		"MK",
+		"MT",
+		"NL",
+		"NO",
+		"PL",
+		"PT",
+		"RO",
+		"RS",
+		"SE",
+		"SI",
+		"SJ",
+		"SK",
+		"SM",
+		"UA",
+		"VA",
+		"XK",
+	},
+}
 VOICEMAIL_MAX_SECONDS = 120
 VOICEMAIL_GREETING = (
 	"Thank you for calling SudoStudy. We can't take your call right now. "
@@ -113,18 +178,22 @@ class Twilio:
 	def get_call_info(self, call_sid):
 		return self.twilio_client.calls(call_sid).fetch()
 
-	def generate_twilio_client_response(self, client, ring_tone="at"):
+	def generate_twilio_client_response(self, client, ring_tone="at", then_ring_everyone=False):
 		"""Generates voice call instructions to forward the call to agents computer.
 
 		`client` may be one identity or a list: every listed browser rings and the first to
-		answer takes the call. Unanswered calls fall through to the missed-call handler.
+		answer takes the call. Unanswered calls fall through to the missed-call handler, which
+		rings every agent once more first when `then_ring_everyone` is set.
 		"""
 		clients = client if isinstance(client, list | tuple) else [client]
 		resp = VoiceResponse()
+		action = self.get_missed_call_url()
+		if then_ring_everyone:
+			action += "?ring_everyone=1"
 		dial = Dial(
 			ring_tone=ring_tone,
-			timeout=RING_TIMEOUT_SECONDS,
-			action=self.get_missed_call_url(),
+			timeout=FIRST_ROUND_TIMEOUT_SECONDS if then_ring_everyone else RING_TIMEOUT_SECONDS,
+			action=action,
 			method="POST",
 			record=self.settings.record_calls,
 			recording_status_callback=self.get_recording_status_callback_url(),
@@ -200,10 +269,12 @@ class IncomingCall:
 		if first["call_receiving_device"] == "Phone":
 			return twilio.generate_twilio_dial_response(self.from_number, first["mobile_no"], incoming=True)
 
-		browsers = [
-			twilio.safe_identity(a["name"]) for a in attenders if a["call_receiving_device"] == "Computer"
-		]
-		return twilio.generate_twilio_client_response(browsers)
+		browsers = [a for a in attenders if a["call_receiving_device"] == "Computer"]
+		first_round = first_round_attenders(browsers, self.from_number, caller_record_owner(self.from_number))
+		return twilio.generate_twilio_client_response(
+			[twilio.safe_identity(a["name"]) for a in first_round],
+			then_ring_everyone=len(first_round) < len(browsers),
+		)
 
 
 def get_twilio_number_owners(phone_number):
@@ -220,7 +291,7 @@ def get_twilio_number_owners(phone_number):
 	user_voice_settings = frappe.get_all(
 		"CRM Telephony Agent",
 		filters={"twilio_number": phone_number},
-		fields=["name", "call_receiving_device"],
+		fields=["name", "call_receiving_device", "incoming_region"],
 	)
 	user_wise_voice_settings = {user["name"]: user for user in user_voice_settings}
 
@@ -260,6 +331,39 @@ def get_the_call_attenders(owners, caller=None):
 		return browsers
 	phones = [d for d in owners.values() if d.get("call_receiving_device") == "Phone" and d.get("mobile_no")]
 	return phones[:1]
+
+
+def caller_region(number):
+	"""The CALLER_REGIONS name covering this phone number's country, if any."""
+	try:
+		country = phonenumbers.region_code_for_number(phonenumbers.parse(number or "", None))
+	except phonenumbers.NumberParseException:
+		return None
+	return next((name for name, countries in CALLER_REGIONS.items() if country in countries), None)
+
+
+def caller_record_owner(number):
+	"""Owner of the caller's lead or deal. A failed lookup must not drop the call."""
+	try:
+		return get_record_owner(number) if number else None
+	except Exception:
+		frappe.log_error(title="Failed to find the caller's lead owner")
+		return None
+
+
+def first_round_attenders(browsers, caller, record_owner=None):
+	"""Who rings first for an incoming call.
+
+	1. The owner of the caller's lead or deal, if they take calls on this number.
+	2. Otherwise the agents covering the caller's region.
+	3. Otherwise (no such agent, or a hidden number) everyone at once.
+	"""
+	owner = [a for a in browsers if record_owner and a["name"] == record_owner]
+	if owner:
+		return owner
+	region = caller_region(caller)
+	regional = [a for a in browsers if region and a.get("incoming_region") == region]
+	return regional or browsers
 
 
 def get_the_call_attender(owners, caller=None):
