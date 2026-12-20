@@ -18,11 +18,11 @@ const env = {
 const request = { name: "call-1", to: "+442079460123", doctype: "CRM Lead", docname: "LEAD-1", owner: "rep@example.com", instructions: "Ask about mocks" };
 const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
 
-async function harness({ maxCalls, crm = { status: "synced", call: "CA1", outcome: { summary: "Spoke to reception" }, tasks: ["T1"] }, resync, startError, drainMs } = {}) {
+async function harness({ maxCalls, crm = { status: "synced", call: "CA1", outcome: { summary: "Spoke to reception" }, tasks: ["T1"] }, resync, startError, drainMs, syncRetryMs = 0.1 } = {}) {
   const reports = [], prototypes = [], seen = [];
   const directory = await mkdtemp(path.join(tmpdir(), "voice-"));
   const server = await createServer({ ...env, ...(maxCalls ? { MAX_CONCURRENT_CALLS: String(maxCalls) } : {}) }, {
-    pollMs: 5, syncRetryMs: 0.1, drainMs, resync,
+    pollMs: 5, syncRetryMs, drainMs, resync,
     report: async (name, patch, options) => { reports.push({ name, ...patch, final: Boolean(options) }); return true; },
     prepare: async () => ({ voice: "", backend: "", opening: "Hi" }),
     createPrototype: async (config) => {
@@ -92,7 +92,7 @@ test("a failed CRM save is retried, and files are kept if it never succeeds", as
   await until(() => prototypes.length === 1);
   prototypes[0].finish();
   await until(() => server.calls.size === 0);
-  assert.equal(tries, 6);
+  assert.equal(tries, 3);
   assert.match(reports.at(-1).error, /saving it to the CRM failed/);
   await access(directory);
   await server.app.close();
@@ -141,6 +141,17 @@ test("shutdown ends a call that would outlive the machine", async () => {
   await server.drain();
   assert.equal(prototypes[0].ended, 1);
   assert.equal(reports.at(-1).status, "Completed");
+});
+
+test("shutdown cuts the CRM retries short but still tries once more and reports", async () => {
+  let tries = 0;
+  const { server, prototypes, reports, post, until } = await harness({ syncRetryMs: 60000, crm: { status: "pending" }, resync: async () => { tries++; return { status: "pending" }; } });
+  await post("/calls", request);
+  await until(() => prototypes.length === 1);
+  prototypes[0].finish();
+  await server.drain();
+  assert.equal(tries, 1);
+  assert.equal(reports.at(-1).final, true);
 });
 
 test("webhooks reach only the call they belong to, byte for byte", async () => {

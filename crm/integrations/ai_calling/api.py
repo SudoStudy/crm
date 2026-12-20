@@ -63,8 +63,12 @@ def start_call(
 	to = _choose_number(doc, number)
 
 	# Hold the record so two clicks (or two reps) can't start two calls to the same school.
-	frappe.db.get_value(doctype, docname, "name", for_update=True)
-	if _live_call(doctype, docname, for_update=True):
+	try:
+		frappe.db.get_value(doctype, docname, "name", for_update=True)
+		running = _live_call_name(doctype, docname, for_update=True)
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+		frappe.throw(_("Another AI call is starting right now. Please try again."))
+	if running:
 		frappe.throw(_("Amy is already on a call with this school."))
 	limit = cint(settings.daily_limit)
 	if limit and frappe.db.count("CRM AI Call", {"creation": [">=", nowdate()]}) >= limit:
@@ -86,8 +90,10 @@ def start_call(
 
 	error = _request_call(settings, call, doc)
 	if error:
+		# The service may have dialled and then restarted: its updates would have left a call id.
 		call = frappe.get_doc("CRM AI Call", call.name, for_update=True)
-		if call.status == "Queued":
+		_hang_up(call.call_sid)
+		if call.status in LIVE_STATUSES:
 			call.db_set({"status": "Failed", "error": error})
 		frappe.db.commit()  # nosemgrep
 		frappe.throw(error, title=_("Amy could not call"))
@@ -215,15 +221,19 @@ def _live_filters(**filters):
 	}
 
 
-def _live_call(doctype, docname, for_update=False):
+def _live_call(doctype, docname):
+	name = _live_call_name(doctype, docname)
+	return frappe.get_doc("CRM AI Call", name) if name else None
+
+
+def _live_call_name(doctype, docname, for_update=False):
 	# A plain read would miss a call another request committed while we waited for the lock.
-	name = frappe.db.get_value(
+	return frappe.db.get_value(
 		"CRM AI Call",
 		_live_filters(reference_doctype=doctype, reference_docname=docname),
 		"name",
 		for_update=for_update,
 	)
-	return frappe.get_doc("CRM AI Call", name) if name else None
 
 
 def _school(doc):
@@ -353,7 +363,7 @@ def _request_call(settings, call, doc):
 		return refusal
 	known = _try_service("GET", f"/calls/{call.name}")
 	if known is not None and known.status_code == 404:
-		return _("The calling service did not start the call. Please try again.")
+		return _("The calling service lost this call. Check Twilio before trying again.")
 	return None
 
 

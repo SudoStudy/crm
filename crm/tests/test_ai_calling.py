@@ -106,7 +106,7 @@ class TestAICalling(FrappeTestCase):
 		call, _request = self.start(reply(False, 502), reply(True, 200))
 		self.assertTrue(call["live"])
 		api.update_call(call["name"], status="Completed")
-		with self.assertRaisesRegex(frappe.ValidationError, "did not start"):
+		with self.assertRaisesRegex(frappe.ValidationError, "lost this call"):
 			self.start(reply(False, 502), reply(False, 404))
 
 	def test_unreachable_service_fails_at_once(self):

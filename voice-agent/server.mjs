@@ -74,6 +74,8 @@ export async function createServer(env = process.env, injections = {}) {
     addCallContext(config, personalizeBrief(await loadBrief(config), agentNameFor(config.voiceProvider, config.voice))));
   const calls = new Map(); // CRM AI Call name -> call
   let draining = false;
+  let startDrain;
+  const drainStarted = new Promise((resolve) => { startDrain = resolve; });
 
   const app = Fastify({ logger: false, bodyLimit: 256 * 1024 });
   // Webhook signatures cover the exact bytes, so bodies stay raw until checked.
@@ -122,11 +124,17 @@ export async function createServer(env = process.env, injections = {}) {
       const receipt = await call.prototype.finalize((config.maxSeconds + 120) * 1000);
       let crm = receipt.crm;
       // The sync keeps a checkpoint, so repeating it never duplicates CRM records.
-      // About seven minutes in all, to outlast a CRM deploy.
-      for (const seconds of [5, 15, 30, 60, 120, 180]) {
+      // Six minutes in all, to outlast a CRM deploy. The first wait is long enough for a write
+      // that timed out on our side to land, so the retry finds it instead of repeating it.
+      // On shutdown there is time for one last try only.
+      for (const seconds of [60, 120, 180]) {
         if (crm?.status !== "pending") break;
-        await wait(seconds * (injections.syncRetryMs ?? 1000));
+        let timer;
+        await Promise.race([new Promise((resolve) => { timer = setTimeout(resolve, seconds * (injections.syncRetryMs ?? 1000)); }), drainStarted]);
+        clearTimeout(timer);
+        const lastTry = draining;
         crm = await (injections.resync || resync)(call, receipt).catch(() => crm);
+        if (lastTry) break;
       }
       call.synced = Boolean(crm?.call);
       final = {
@@ -216,6 +224,7 @@ export async function createServer(env = process.env, injections = {}) {
     /** Deploys send SIGTERM: take no new calls and let the live ones finish. */
     async drain() {
       draining = true;
+      startDrain();
       // Fly kills the machine after five minutes; end long calls early enough to save them.
       const deadline = setTimeout(() => {
         for (const call of calls.values()) {
