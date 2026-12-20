@@ -140,7 +140,9 @@ def test_connection():
 @frappe.whitelist(methods=["POST"])
 def update_call(name: str, **kwargs):
 	"""Progress and results from the voice-agent service, which signs in with an API key."""
-	frappe.only_for("System Manager")
+	# Not frappe.only_for: Frappe 15 skips that check during tests.
+	if "System Manager" not in frappe.get_roles():
+		raise frappe.PermissionError(_("Only the calling service can update AI calls"))
 	call = frappe.get_doc("CRM AI Call", name, for_update=True)
 	values = {key: kwargs[key] for key in REPORTED_FIELDS if kwargs.get(key) is not None}
 	status = values.get("status")
