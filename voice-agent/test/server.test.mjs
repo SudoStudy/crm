@@ -18,11 +18,11 @@ const env = {
 const request = { name: "call-1", to: "+442079460123", doctype: "CRM Lead", docname: "LEAD-1", owner: "rep@example.com", instructions: "Ask about mocks" };
 const auth = { authorization: `Bearer ${secret}`, "content-type": "application/json" };
 
-async function harness({ maxCalls, crm = { status: "synced", call: "CA1", outcome: { summary: "Spoke to reception" }, tasks: ["T1"] }, resync, startError } = {}) {
+async function harness({ maxCalls, crm = { status: "synced", call: "CA1", outcome: { summary: "Spoke to reception" }, tasks: ["T1"] }, resync, startError, drainMs } = {}) {
   const reports = [], prototypes = [], seen = [];
   const directory = await mkdtemp(path.join(tmpdir(), "voice-"));
   const server = await createServer({ ...env, ...(maxCalls ? { MAX_CONCURRENT_CALLS: String(maxCalls) } : {}) }, {
-    pollMs: 5, syncRetryMs: 1, resync,
+    pollMs: 5, syncRetryMs: 0.1, drainMs, resync,
     report: async (name, patch, options) => { reports.push({ name, ...patch, final: Boolean(options) }); return true; },
     prepare: async () => ({ voice: "", backend: "", opening: "Hi" }),
     createPrototype: async (config) => {
@@ -57,7 +57,7 @@ test("starting a call needs the service secret and a valid number", async () => 
   assert.equal((await post("/calls", request, { ...auth, authorization: "Bearer wrong" })).statusCode, 401);
   assert.equal((await post("/calls", "{")).statusCode, 400);
   assert.equal((await post("/calls", { ...request, to: "12345" })).statusCode, 400);
-  assert.deepEqual((await server.app.inject({ url: "/health" })).json(), { ok: true });
+  assert.deepEqual((await server.app.inject({ url: "/health" })).json(), { ok: true, busy: false });
   assert.equal((await server.app.inject({ url: "/health", headers: auth })).json().active, 0);
   await server.app.close();
 });
@@ -92,7 +92,7 @@ test("a failed CRM save is retried, and files are kept if it never succeeds", as
   await until(() => prototypes.length === 1);
   prototypes[0].finish();
   await until(() => server.calls.size === 0);
-  assert.equal(tries, 3);
+  assert.equal(tries, 6);
   assert.match(reports.at(-1).error, /saving it to the CRM failed/);
   await access(directory);
   await server.app.close();
@@ -119,6 +119,28 @@ test("limits simultaneous calls, ends calls, and waits for live ones on shutdown
   await drained;
   assert.ok(prototypes[0].ended >= 1);
   assert.equal(server.calls.size, 0);
+});
+
+test("never rings the same school twice at once, and can be asked about a call", async () => {
+  const { server, prototypes, post, until } = await harness();
+  await post("/calls", { ...request, contact: "- Jane" });
+  assert.equal((await post("/calls", { ...request, name: "call-2" })).statusCode, 409);
+  assert.equal((await post("/calls", { ...request, name: "call-3", docname: "LEAD-2" })).statusCode, 409);
+  const ask = async (name) => (await server.app.inject({ url: `/calls/${name}`, headers: auth })).statusCode;
+  assert.deepEqual([await ask("call-1"), await ask("call-2")], [200, 404]);
+  await until(() => prototypes.length === 1);
+  prototypes[0].finish();
+  await until(() => server.calls.size === 0);
+  await server.app.close();
+});
+
+test("shutdown ends a call that would outlive the machine", async () => {
+  const { server, prototypes, reports, post, until } = await harness({ drainMs: 20 });
+  await post("/calls", request);
+  await until(() => prototypes.length === 1);
+  await server.drain();
+  assert.equal(prototypes[0].ended, 1);
+  assert.equal(reports.at(-1).status, "Completed");
 });
 
 test("webhooks reach only the call they belong to, byte for byte", async () => {

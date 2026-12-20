@@ -50,8 +50,8 @@ export function callConfig(request, env) {
       "--mode", "production", "--transport", "sip", "--voice-engine", "openai",
       "--to", request.to,
       "--crm-type", request.doctype, "--crm-document", request.docname,
-      ...(request.school ? ["--school", request.school] : []),
-      ...(request.contact ? ["--contact", request.contact] : []),
+      ...(request.school ? [`--school=${request.school}`] : []),
+      ...(request.contact ? [`--contact=${request.contact}`] : []),
     ],
     { ...env, CRM_OWNER: request.owner, CRM_TIMEZONE: request.timezone || env.CRM_TIMEZONE },
   );
@@ -122,8 +122,10 @@ export async function createServer(env = process.env, injections = {}) {
       const receipt = await call.prototype.finalize((config.maxSeconds + 120) * 1000);
       let crm = receipt.crm;
       // The sync keeps a checkpoint, so repeating it never duplicates CRM records.
-      for (let attempt = 1; crm?.status === "pending" && attempt <= 3; attempt++) {
-        await wait((injections.syncRetryMs ?? 5000) * attempt);
+      // About seven minutes in all, to outlast a CRM deploy.
+      for (const seconds of [5, 15, 30, 60, 120, 180]) {
+        if (crm?.status !== "pending") break;
+        await wait(seconds * (injections.syncRetryMs ?? 1000));
         crm = await (injections.resync || resync)(call, receipt).catch(() => crm);
       }
       call.synced = Boolean(crm?.call);
@@ -144,14 +146,14 @@ export async function createServer(env = process.env, injections = {}) {
     stopped = true;
     await watching;
     await call.prototype?.close().catch(() => {});
-    await report(name, final, { attempts: 5 });
+    await report(name, final, { attempts: 10 });
     calls.delete(name);
     console.log(JSON.stringify({ event: "call.finished", name, status: final.status, synced: Boolean(call.synced) }));
     // The CRM holds the recording and transcript now; an unsynced call keeps its files.
     if (call.synced) await rm(call.prototype.directory, { recursive: true, force: true }).catch(() => {});
   }
 
-  app.get("/health", async (request) => ({ ok: true, ...(authorized(request) ? { active: calls.size, draining } : {}) }));
+  app.get("/health", async (request) => ({ ok: true, busy: calls.size > 0, ...(authorized(request) ? { active: calls.size, draining } : {}) }));
 
   app.post("/calls", async (request, reply) => {
     if (!authorized(request)) return reply.code(401).send({ error: "Invalid service secret" });
@@ -164,10 +166,18 @@ export async function createServer(env = process.env, injections = {}) {
     if (calls.size >= maxCalls) return reply.code(429).send({ error: `Amy is already on ${calls.size} calls. Try again when one finishes.` });
     let config;
     try { config = callConfig(body, env); } catch (error) { return reply.code(400).send({ error: error.message }); }
+    const same = [...calls.values()].find((c) => c.config.to === config.to || (c.config.crmDocType === config.crmDocType && c.config.crmDocument === config.crmDocument));
+    if (same) return reply.code(409).send({ error: "Amy is already on a call with this school." });
     const call = { name: body.name, config, prototype: null, endRequested: false };
     calls.set(call.name, call);
     call.done = run(call);
     return reply.code(202).send({ run_id: config.runId });
+  });
+
+  app.get("/calls/:name", async (request, reply) => {
+    if (!authorized(request)) return reply.code(401).send({ error: "Invalid service secret" });
+    const call = calls.get(request.params.name);
+    return call ? { run_id: call.config.runId } : reply.code(404).send({ error: "Unknown call" });
   });
 
   app.post("/calls/:name/end", async (request, reply) => {
@@ -206,7 +216,15 @@ export async function createServer(env = process.env, injections = {}) {
     /** Deploys send SIGTERM: take no new calls and let the live ones finish. */
     async drain() {
       draining = true;
+      // Fly kills the machine after five minutes; end long calls early enough to save them.
+      const deadline = setTimeout(() => {
+        for (const call of calls.values()) {
+          call.endRequested = true;
+          call.prototype?.endCall().catch(() => {});
+        }
+      }, injections.drainMs ?? 200000);
       await Promise.allSettled([...calls.values()].map((call) => call.done));
+      clearTimeout(deadline);
       await app.close();
     },
   };

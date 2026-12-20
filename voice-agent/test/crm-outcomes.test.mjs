@@ -327,6 +327,31 @@ test("unknown POST result is durably held and never blindly repeated", async (t)
   );
   assert.equal(saved.steps["task-0"].state, "unknown");
 });
+test("the hosted service writes a record a healthy CRM confirms is missing", async (t) => {
+  const data = await fixture(t);
+  const client = mockClient();
+  const insert = client.insert;
+  let down = true;
+  client.insert = async (dt, values) => {
+    if (dt === "CRM Call Log" && down) {
+      down = false;
+      throw Object.assign(Error("HTTP 503"), { unknownOutcome: true });
+    }
+    return insert(dt, values);
+  };
+  const hosted = { ...config, hosted: true };
+  await assert.rejects(syncProductionCall(hosted, data, { client }), /503/);
+  const result = await syncProductionCall(hosted, data, { client });
+  assert.ok(result.call);
+  assert.equal(client.writes.filter((v) => v.dt === "CRM Call Log" && !v.name).length, 1);
+});
+test("written forms of a saved number match the number dialled", async () => {
+  for (const phone of ["+44 (0)20 7946 0123", "+44 20 7946 0123 ext 12"]) {
+    const client = mockClient();
+    client.get = async () => ({ name: "LEAD-1", phone });
+    await assertProductionTargetAllowed({ ...config, to: "+442079460123" }, {}, { client });
+  }
+});
 test("native metadata rejects absent required fields and unsupported select values", async () => {
   const client = createCrmClient(config, async (url, options) => ({
     ok: true,
@@ -395,7 +420,7 @@ test("native operational fields preserve opt out and clear the pending action da
   assert.equal(update.values.next_action_date, "");
   assert.equal(update.values.last_activity_at, "2026-09-29 05:00:00");
 });
-test("opt out cancels only outstanding agent tasks assigned to this rep", async (t) => {
+test("opt out cancels every outstanding agent task, whoever holds it, and no human ones", async (t) => {
   const data = await fixture(t);
   data.transcript = transcript("Don't call me again.");
   const client = mockClient();
@@ -431,7 +456,7 @@ test("opt out cancels only outstanding agent tasks assigned to this rep", async 
   );
   assert.deepEqual(
     canceled.map((v) => v.name),
-    ["agent-pending"],
+    ["agent-pending", "other-rep"],
   );
 });
 test("a committed POST with a lost response is reconciled by marker without another create", async (t) => {

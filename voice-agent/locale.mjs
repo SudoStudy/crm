@@ -13,6 +13,8 @@ const COUNTRIES = [
   ["+355", "Albania", "Europe/Tirane"], ["+370", "Lithuania", "Europe/Vilnius"], ["+371", "Latvia", "Europe/Riga"], ["+372", "Estonia", "Europe/Tallinn"], ["+373", "Moldova", "Europe/Chisinau"], ["+380", "Ukraine", "Europe/Kyiv"],
   ["+60", "Malaysia", "Asia/Kuala_Lumpur"], ["+91", "India", "Asia/Kolkata"], ["+20", "Egypt", "Africa/Cairo"],
 ];
+// +1 numbers outside the US and Canada: the Caribbean and US Pacific territories.
+const OTHER_PLUS_ONE = "242 246 264 268 284 340 345 441 473 649 658 664 670 671 684 721 758 767 784 787 809 829 849 868 869 876 939".split(" ");
 const CANADA = {
   "America/Vancouver": "236 250 257 604 672 778",
   "America/Edmonton": "368 403 587 780 825",
@@ -35,6 +37,7 @@ export function schoolLocale(number) {
   const to = String(number || "");
   if (to.startsWith("+1")) {
     const area = to.slice(2, 5);
+    if (OTHER_PLUS_ONE.includes(area)) return null;
     const canada = Object.entries(CANADA).find(([, codes]) => codes.split(" ").includes(area))?.[0];
     if (canada) return { country: "Canada", zone: canada };
     const zone = Object.entries(US_ZONES).find(([, codes]) => codes.split(" ").includes(area))?.[0] || "America/New_York";

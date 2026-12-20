@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+import requests
 from frappe.utils import add_to_date, now_datetime
 
 from crm.integrations.ai_calling import api
@@ -47,8 +48,8 @@ class TestAICalling(FrappeTestCase):
 		self.settings.save()
 		frappe.db.commit()  # nosemgrep
 
-	def start(self, response=None, **kwargs):
-		with patch.object(api.requests, "request", return_value=response or reply()) as request:
+	def start(self, *responses, **kwargs):
+		with patch.object(api.requests, "request", side_effect=responses or [reply()]) as request:
 			return api.start_call("CRM Lead", self.lead.name, **kwargs), request
 
 	def test_start_hands_the_call_to_the_service(self):
@@ -92,6 +93,32 @@ class TestAICalling(FrappeTestCase):
 		status = frappe.db.get_value("CRM AI Call", {"reference_docname": self.lead.name}, "status")
 		self.assertEqual(status, "Failed")
 
+	def test_lost_answer_keeps_the_call_live(self):
+		# The school may already be ringing, so nobody may dial again.
+		call, _request = self.start(requests.ReadTimeout(), requests.ReadTimeout())
+		self.assertTrue(call["live"])
+		with self.assertRaisesRegex(frappe.ValidationError, "already on a call"):
+			self.start()
+		api.update_call(call["name"], status="In Progress")
+		self.assertEqual(api.get_call(call["name"])["status"], "In Progress")
+
+	def test_gateway_error_asks_the_service_before_failing(self):
+		call, _request = self.start(reply(False, 502), reply(True, 200))
+		self.assertTrue(call["live"])
+		api.update_call(call["name"], status="Completed")
+		with self.assertRaisesRegex(frappe.ValidationError, "did not start"):
+			self.start(reply(False, 502), reply(False, 404))
+
+	def test_unreachable_service_fails_at_once(self):
+		with self.assertRaisesRegex(frappe.ValidationError, "no call was made"):
+			self.start(requests.ConnectTimeout())
+
+	def test_reps_cannot_read_calls_around_the_lead_permissions(self):
+		for role in ("Sales User", "Sales Manager"):
+			self.assertFalse(
+				frappe.get_all("DocPerm", filters={"parent": "CRM AI Call", "role": role, "read": 1})
+			)
+
 	def test_updates_fill_the_call_and_never_reopen_it(self):
 		name = self.start()[0]["name"]
 		api.update_call(name, status="In Progress", transcript="assistant: Hi")
@@ -117,8 +144,14 @@ class TestAICalling(FrappeTestCase):
 
 	def test_end_call_closes_a_call_the_service_lost(self):
 		name = self.start()[0]["name"]
-		with patch.object(api.requests, "request", return_value=reply(False, 404)):
+		api.update_call(name, status="Ringing", call_sid="CA1")
+		with (
+			patch.object(api.requests, "request", return_value=reply(False, 404)),
+			patch.object(api.Twilio, "connect") as connect,
+		):
 			self.assertEqual(api.end_call(name)["status"], "Failed")
+		# The school's line must not stay open after the service has gone.
+		connect.return_value.twilio_client.calls.assert_called_once_with("CA1")
 
 	def test_silent_calls_expire(self):
 		name = self.start()[0]["name"]

@@ -15,6 +15,9 @@ import requests
 from frappe import _
 from frappe.utils import add_to_date, cint, cstr, now_datetime, nowdate
 from phonenumbers import timezone as phone_timezone
+from urllib3.exceptions import NewConnectionError
+
+from crm.integrations.twilio.twilio_handler import Twilio
 
 SETTINGS = "CRM AI Calling Settings"
 RECORD_TYPES = ("CRM Lead", "CRM Deal")
@@ -61,7 +64,7 @@ def start_call(
 
 	# Hold the record so two clicks (or two reps) can't start two calls to the same school.
 	frappe.db.get_value(doctype, docname, "name", for_update=True)
-	if _live_call(doctype, docname):
+	if _live_call(doctype, docname, for_update=True):
 		frappe.throw(_("Amy is already on a call with this school."))
 	limit = cint(settings.daily_limit)
 	if limit and frappe.db.count("CRM AI Call", {"creation": [">=", nowdate()]}) >= limit:
@@ -83,7 +86,9 @@ def start_call(
 
 	error = _request_call(settings, call, doc)
 	if error:
-		call.db_set({"status": "Failed", "error": error})
+		call = frappe.get_doc("CRM AI Call", call.name, for_update=True)
+		if call.status == "Queued":
+			call.db_set({"status": "Failed", "error": error})
 		frappe.db.commit()  # nosemgrep
 		frappe.throw(error, title=_("Amy could not call"))
 	return _public(call)
@@ -94,7 +99,7 @@ def end_call(name: str):
 	call = _get_call(name, "write")
 	if call.status not in LIVE_STATUSES:
 		return _public(call)
-	response = _service("POST", f"/calls/{call.name}/end")
+	response = _try_service("POST", f"/calls/{call.name}/end")
 	if response is not None and response.status_code == 404:
 		_finish_lost_call(call.name)
 		call.reload()
@@ -118,7 +123,7 @@ def get_my_live_call():
 @frappe.whitelist(methods=["POST"])
 def test_connection():
 	frappe.only_for(["System Manager", "Sales Manager"])
-	response = _service("GET", "/health")
+	response = _try_service("GET", "/health")
 	if response is None or not response.ok:
 		frappe.throw(_("Could not reach the calling service at this address."))
 	if "active" not in response.json():
@@ -165,6 +170,7 @@ def _finish_lost_call(name):
 	call = frappe.get_doc("CRM AI Call", name, for_update=True)
 	if call.status in FINAL_STATUSES:
 		return
+	_hang_up(call.call_sid)
 	call.db_set(
 		{
 			"status": "Failed",
@@ -172,6 +178,19 @@ def _finish_lost_call(name):
 		}
 	)
 	_publish(call)
+
+
+def _hang_up(call_sid):
+	"""The service is gone, but Twilio may still be holding the school's line open."""
+	if not call_sid:
+		return
+	try:
+		twilio = Twilio.connect()
+		if twilio:
+			twilio.twilio_client.calls(call_sid).update(status="completed")
+	except Exception:
+		# Twilio refuses this for a call that has already ended, which is the usual case.
+		frappe.logger().info(f"AI call {call_sid} was not ended in Twilio", exc_info=True)
 
 
 def _get_record(doctype, docname):
@@ -196,9 +215,13 @@ def _live_filters(**filters):
 	}
 
 
-def _live_call(doctype, docname):
+def _live_call(doctype, docname, for_update=False):
+	# A plain read would miss a call another request committed while we waited for the lock.
 	name = frappe.db.get_value(
-		"CRM AI Call", _live_filters(reference_doctype=doctype, reference_docname=docname), "name"
+		"CRM AI Call",
+		_live_filters(reference_doctype=doctype, reference_docname=docname),
+		"name",
+		for_update=for_update,
 	)
 	return frappe.get_doc("CRM AI Call", name) if name else None
 
@@ -208,7 +231,8 @@ def _school(doc):
 
 
 def _contact(doc):
-	person = " ".join(filter(None, [doc.get("first_name"), doc.get("last_name")])).strip()
+	names = [doc.get("first_name"), doc.get("last_name")]
+	person = " ".join(name.strip() for name in names if name).strip()
 	# Leads imported without a person carry the school's name in the name fields.
 	return "" if person.lower() == cstr(doc.get("organization")).strip().lower() else person
 
@@ -274,45 +298,76 @@ def _service(method, path, payload=None):
 	secret = settings.get_password("service_secret", raise_exception=False)
 	if not settings.service_url or not secret:
 		frappe.throw(_("Add the calling service address and secret in Settings > Telephony."))
+	return requests.request(
+		method,
+		settings.service_url + path,
+		json=payload,
+		headers={"Authorization": f"Bearer {secret}"},
+		timeout=15,
+		allow_redirects=False,
+	)
+
+
+def _try_service(method, path):
 	try:
-		return requests.request(
-			method,
-			settings.service_url + path,
-			json=payload,
-			headers={"Authorization": f"Bearer {secret}"},
-			timeout=15,
-			allow_redirects=False,
-		)
+		return _service(method, path)
 	except requests.RequestException:
 		frappe.log_error(title="AI calling service request failed")
 		return None
 
 
+def _never_sent(error):
+	"""Whether the request failed before it reached the service."""
+	reason = getattr(error.args[0], "reason", None) if error.args else None
+	return isinstance(error, requests.ConnectTimeout) or isinstance(reason, NewConnectionError)
+
+
 def _request_call(settings, call, doc):
-	"""Hand the call to the service. Returns an error message, or None once it has it."""
-	response = _service(
-		"POST",
-		"/calls",
-		{
-			"name": call.name,
-			"to": call.to,
-			"doctype": call.reference_doctype,
-			"docname": call.reference_docname,
-			"school": _school(doc),
-			"contact": call.contact,
-			"instructions": call.instructions,
-			"owner": frappe.session.user,
-			"timezone": frappe.utils.get_system_timezone(),
-		},
-	)
+	"""Hand the call to the service. Returns an error message if the call was not placed.
+
+	When the answer is lost, the school may already be ringing. The call then stays live, so
+	nobody dials a second time; the service's updates (or expiry) settle it.
+	"""
+	payload = {
+		"name": call.name,
+		"to": call.to,
+		"doctype": call.reference_doctype,
+		"docname": call.reference_docname,
+		"school": _school(doc),
+		"contact": call.contact,
+		"instructions": call.instructions,
+		"owner": frappe.session.user,
+		"timezone": frappe.utils.get_system_timezone(),
+	}
+	try:
+		response = _service("POST", "/calls", payload)
+	except requests.RequestException as error:
+		frappe.log_error(title="AI calling service request failed")
+		if _never_sent(error):
+			return _("Could not reach the calling service, so no call was made.")
+		response = None
+	if response is not None and response.ok:
+		return None
+	refusal = _refusal(response)
+	if refusal:
+		return refusal
+	known = _try_service("GET", f"/calls/{call.name}")
+	if known is not None and known.status_code == 404:
+		return _("The calling service did not start the call. Please try again.")
+	return None
+
+
+def _refusal(response):
+	"""The service's own reason for saying no; a proxy's error page is not one."""
 	if response is None:
-		return _("Could not reach the calling service. Check Twilio before trying again.")
-	if response.ok:
 		return None
 	try:
-		return response.json().get("error") or _("The calling service refused the call.")
-	except ValueError:
-		return _("The calling service refused the call.")
+		reason = response.json().get("error")
+	except (ValueError, AttributeError):
+		reason = None
+	if reason:
+		return cstr(reason)
+	return _("The calling service refused the call.") if 400 <= response.status_code < 500 else None
 
 
 def _public(call):

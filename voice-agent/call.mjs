@@ -1167,11 +1167,6 @@ async function syncGmailFirst(config) {
 // time, what the CRM knows, the colleague's request, and the Cantonese opening.
 export async function addCallContext(config, brief, { syncEmails, priorContact } = {}) {
   brief.voice += localeInstructions(config.to);
-  const region = await loadRegion(schoolRegion(config.to), brief.agentName);
-  if (region) {
-    brief.voice += `\n\n${region.voice}`;
-    brief.backend += `\n\n${region.backend}`;
-  }
   if (config.mode === "production") {
     try {
       const { priorContactSummary, priorContactInstructions } = await import("./crm.mjs");
@@ -1183,6 +1178,12 @@ export async function addCallContext(config, brief, { syncEmails, priorContact }
         brief.opening = brief.opening.replace(/from SudoStudy\.\s*/, "from SudoStudy. I'm just following up on an email I sent the school about helping teachers mark exams with AI. ");
       console.log(`Prior contact: ${history.length} line(s)`);
     } catch { console.log("Prior contact: could not read CRM history"); }
+  }
+  // After the history, because the region decides who to ask for.
+  const region = await loadRegion(schoolRegion(config.to), brief.agentName);
+  if (region) {
+    brief.voice += `\n\n${region.voice}`;
+    brief.backend += `\n\n${region.backend}`;
   }
   if (config.notes)
     brief.voice += `\n\nWhat your SudoStudy colleague wants from this call: ${JSON.stringify(config.notes)}. Work towards it, but every rule above still applies, and never invent facts, prices or promises to get there. Don't read it out or say a colleague asked.`;

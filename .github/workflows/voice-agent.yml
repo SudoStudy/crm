@@ -38,6 +38,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: superfly/flyctl-actions/setup-flyctl@master
-      - run: flyctl deploy voice-agent --config voice-agent/fly.toml --remote-only --ha=false
+      # A deploy replaces the only machine, so wait for calls in progress (up to 15 minutes).
+      - run: |
+          for _ in $(seq 60); do
+            curl -fsS -m 10 https://sudostudy-voice-agent.fly.dev/health | grep -q '"busy":true' || exit 0
+            sleep 15
+          done
+          echo "Calls are still running; re-run this job later." && exit 1
+      - run: flyctl deploy voice-agent --config fly.toml --remote-only --ha=false
         env:
           FLY_API_TOKEN: ${{ secrets.VOICE_AGENT_FLY_TOKEN }}
