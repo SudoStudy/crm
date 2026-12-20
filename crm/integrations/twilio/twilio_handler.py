@@ -7,11 +7,13 @@ from twilio.jwt.access_token.grants import VoiceGrant
 from twilio.rest import Client as TwilioClient
 from twilio.twiml.voice_response import Dial, VoiceResponse
 
+from crm.integrations.api import get_record_owner
+
 from .utils import get_public_url, merge_dicts
 
 RING_TIMEOUT_SECONDS = 25
-# When a regional first round is followed by a ring-everyone round, keep the caller's total
-# wait before voicemail reasonable.
+# When the lead owner's or region's round is followed by a ring-everyone round, keep the
+# caller's total wait before voicemail reasonable.
 FIRST_ROUND_TIMEOUT_SECONDS = 20
 
 # CRM Telephony Agent.incoming_region -> ISO country codes of callers it covers.
@@ -268,7 +270,7 @@ class IncomingCall:
 			return twilio.generate_twilio_dial_response(self.from_number, first["mobile_no"], incoming=True)
 
 		browsers = [a for a in attenders if a["call_receiving_device"] == "Computer"]
-		first_round = first_round_attenders(browsers, self.from_number)
+		first_round = first_round_attenders(browsers, self.from_number, caller_record_owner(self.from_number))
 		return twilio.generate_twilio_client_response(
 			[twilio.safe_identity(a["name"]) for a in first_round],
 			then_ring_everyone=len(first_round) < len(browsers),
@@ -340,16 +342,28 @@ def caller_region(number):
 	return next((name for name, countries in CALLER_REGIONS.items() if country in countries), None)
 
 
-def first_round_attenders(browsers, caller):
+def caller_record_owner(number):
+	"""Owner of the caller's lead or deal. A failed lookup must not drop the call."""
+	try:
+		return get_record_owner(number) if number else None
+	except Exception:
+		frappe.log_error(title="Failed to find the caller's lead owner")
+		return None
+
+
+def first_round_attenders(browsers, caller, record_owner=None):
 	"""Who rings first for an incoming call.
 
-	Agents with no region always ring. Agents with a region ring first only for callers from
-	it; a caller from a region nobody covers (or a hidden number) rings everyone at once.
+	1. The owner of the caller's lead or deal, if they take calls on this number.
+	2. Otherwise the agents covering the caller's region.
+	3. Otherwise (no such agent, or a hidden number) everyone at once.
 	"""
+	owner = [a for a in browsers if record_owner and a["name"] == record_owner]
+	if owner:
+		return owner
 	region = caller_region(caller)
-	if not region or not any(a.get("incoming_region") == region for a in browsers):
-		return browsers
-	return [a for a in browsers if a.get("incoming_region") in (None, "", region)]
+	regional = [a for a in browsers if region and a.get("incoming_region") == region]
+	return regional or browsers
 
 
 def get_the_call_attender(owners, caller=None):

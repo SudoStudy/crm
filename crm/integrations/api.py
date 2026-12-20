@@ -213,6 +213,14 @@ def _record_for_number(phone_number: str):
 	return found, ("CRM Lead" if lead else None), lead
 
 
+def get_record_owner(phone_number: str) -> str | None:
+	"""Owner of the deal or lead behind a number: the same record the call popup shows."""
+	_found, doctype, docname = _record_for_number(phone_number)
+	if not docname:
+		return None
+	return frappe.db.get_value(doctype, docname, "deal_owner" if doctype == "CRM Deal" else "lead_owner")
+
+
 def _plain_text(html: str, limit: int = 200) -> str:
 	from frappe.utils import strip_html
 

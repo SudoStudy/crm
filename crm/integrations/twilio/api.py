@@ -11,6 +11,7 @@ from .twilio_handler import (
 	IncomingCall,
 	Twilio,
 	TwilioCallDetails,
+	caller_record_owner,
 	caller_region,
 	get_the_call_attenders,
 	get_twilio_number_owners,
@@ -126,8 +127,8 @@ def handle_missed_call(**kwargs):
 		resp.hangup()
 		return Response(resp.to_xml(), mimetype="text/xml")
 
-	# The caller's region rang first and nobody answered: ring every agent once more,
-	# unless the caller has already hung up.
+	# The lead owner or the caller's region rang first and nobody answered: ring every
+	# agent, unless the caller has already hung up.
 	if args.ring_everyone and args.CallStatus not in ENDED_PARENT_STATUSES:
 		everyone = everyone_to_ring(args.To, args.From)
 		if everyone:
@@ -268,6 +269,11 @@ def get_missed_call_assignee(call_log, reference):
 		owner = frappe.db.get_value(*reference, owner_field)
 		if owner:
 			return owner
+	# The log only links primary numbers; the owner who rang first may come from a lead's
+	# secondary number.
+	owner = caller_record_owner(call_log.get("from"))
+	if owner:
+		return owner
 	# An unknown caller from a covered region goes to that region's agent.
 	region = caller_region(call_log.get("from"))
 	regional = region and frappe.get_all(

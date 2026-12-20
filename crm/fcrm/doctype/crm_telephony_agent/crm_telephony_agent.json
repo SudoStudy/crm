@@ -96,7 +96,7 @@
    "options": "Computer\nPhone"
   },
   {
-   "description": "Leave blank to ring on every incoming call. With a region, this agent's browser rings first for callers from that region and only in the second round for callers from another configured region; callers from anywhere else ring everyone at once.",
+   "description": "An incoming call first rings the owner of the caller's lead or deal, otherwise the agents covering the caller's region. If they don't answer, everyone rings. Leave blank to only ring first for your own leads and when no region matches.",
    "fieldname": "incoming_region",
    "fieldtype": "Select",
    "label": "Incoming Calls Region",
