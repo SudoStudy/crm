@@ -1,0 +1,21 @@
+{
+  "name": "sudostudy-voice-agent",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "call": "node call.mjs",
+    "test": "node --test test/*.test.mjs",
+    "sync": "node sync-crm.mjs"
+  },
+  "dependencies": {
+    "@fastify/formbody": "8.0.1",
+    "@fastify/websocket": "11.0.1",
+    "fastify": "5.12.5",
+    "twilio": "5.10.2",
+    "ws": "8.22.0"
+  }
+}

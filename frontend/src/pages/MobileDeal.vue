@@ -42,6 +42,7 @@
   >
     <AssignTo v-model="assignees.data" doctype="CRM Deal" :docname="dealId" />
     <div class="flex items-center gap-2">
+      <AICallButton doctype="CRM Deal" :docname="dealId" />
       <CustomActions
         v-if="document._actions?.length"
         :actions="document._actions"
@@ -293,6 +294,7 @@ import Section from '@/components/CollapsibleSection.vue'
 import Link from '@/components/Controls/Link.vue'
 import SidePanelLayout from '@/components/SidePanelLayout.vue'
 import SLASection from '@/components/SLASection.vue'
+import AICallButton from '@/components/Telephony/AICallButton.vue'
 import CustomActions from '@/components/CustomActions.vue'
 import { setupCustomizations, isTranslatable } from '@/utils'
 import { getView } from '@/utils/view'

@@ -348,6 +348,7 @@ scheduler_events = {
 	"hourly": [
 		"crm.automation.events.emit_overdue_tasks",
 		"crm.performance.call_costs.reconcile_pending_costs",
+		"crm.integrations.ai_calling.api.expire_lost_calls",
 	],
 	"daily": [
 		"crm.fcrm.doctype.crm_invitation.crm_invitation.expire_invitations",
@@ -390,7 +391,7 @@ before_tests = "crm.tests.before_tests"
 # Ignore links to specified DocTypes when deleting documents
 # -----------------------------------------------------------
 
-ignore_links_on_delete = ["Failed Lead Sync Log"]
+ignore_links_on_delete = ["Failed Lead Sync Log", "CRM AI Call"]
 
 # Request Events
 # ----------------

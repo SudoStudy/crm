@@ -1,6 +1,7 @@
 <template>
   <TwilioCallUI ref="twilio" />
   <ExotelCallUI ref="exotel" />
+  <AICallUI />
   <Dialog
     v-model:open="show"
     :title="__('Make Call')"
@@ -44,6 +45,7 @@
 </template>
 <script setup>
 import TwilioCallUI from '@/components/Telephony/TwilioCallUI.vue'
+import AICallUI from '@/components/Telephony/AICallUI.vue'
 import ExotelCallUI from '@/components/Telephony/ExotelCallUI.vue'
 import { defaultCallingMedium, useTelephony } from '@/composables/telephony'
 import { globalStore } from '@/stores/global'

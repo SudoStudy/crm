@@ -11,9 +11,14 @@
     v-else-if="step === 'exotel-settings'"
     @updateStep="updateStep"
   />
+  <AICallingSettings
+    v-else-if="step === 'ai-calling-settings'"
+    @updateStep="updateStep"
+  />
 </template>
 <script setup>
 import TelephonySettings from './TelephonySettings.vue'
+import AICallingSettings from './AICallingSettings.vue'
 import ExotelSettings from './ExotelSettings.vue'
 import TwilioSettings from './TwilioSettings.vue'
 import { ref } from 'vue'
