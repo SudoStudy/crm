@@ -88,6 +88,7 @@
               :icon="PhoneIcon"
               @click="triggerCall"
             />
+            <AICallButton doctype="CRM Deal" :docname="dealId" />
 
             <Button
               :tooltip="__('Send an Email')"
@@ -368,6 +369,7 @@ import Link from '@/components/Controls/Link.vue'
 import Section from '@/components/CollapsibleSection.vue'
 import SidePanelLayout from '@/components/SidePanelLayout.vue'
 import SLASection from '@/components/SLASection.vue'
+import AICallButton from '@/components/Telephony/AICallButton.vue'
 import CustomActions from '@/components/CustomActions.vue'
 import {
   openWebsite,

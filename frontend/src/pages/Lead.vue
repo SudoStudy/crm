@@ -155,6 +155,7 @@
                   doctype="CRM Lead"
                   :docname="leadId"
                 />
+                <AICallButton doctype="CRM Lead" :docname="leadId" />
 
                 <Button
                   :tooltip="__('Send an Email')"
@@ -279,6 +280,7 @@ import FilesUploader from '@/components/FilesUploader/FilesUploader.vue'
 import SidePanelLayout from '@/components/SidePanelLayout.vue'
 import SLASection from '@/components/SLASection.vue'
 import CustomActions from '@/components/CustomActions.vue'
+import AICallButton from '@/components/Telephony/AICallButton.vue'
 import CallNumberMenu from '@/components/Telephony/CallNumberMenu.vue'
 import ConvertToDealModal from '@/components/Modals/ConvertToDealModal.vue'
 import {

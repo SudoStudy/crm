@@ -1,0 +1,50 @@
+name: Voice agent
+
+on:
+  pull_request:
+    paths: ["voice-agent/**", ".github/workflows/voice-agent.yml"]
+  push:
+    branches: [main]
+    paths: ["voice-agent/**", ".github/workflows/voice-agent.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: voice-agent-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: voice-agent
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: voice-agent/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm test
+
+  deploy:
+    needs: test
+    # Off until the Fly app and its secrets exist: set the repository variable to "true".
+    if: github.event_name == 'push' && vars.VOICE_AGENT_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+      # A deploy replaces the only machine, so wait for calls in progress (up to 15 minutes).
+      - run: |
+          for _ in $(seq 60); do
+            curl -fsS -m 10 https://sudostudy-voice-agent.fly.dev/health | grep -q '"busy":true' || exit 0
+            sleep 15
+          done
+          echo "Calls are still running; re-run this job later." && exit 1
+      - run: flyctl deploy voice-agent --config fly.toml --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.VOICE_AGENT_FLY_TOKEN }}

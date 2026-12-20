@@ -1,0 +1,77 @@
+{
+ "actions": [],
+ "creation": "2026-12-20 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "enabled",
+  "service_url",
+  "service_secret",
+  "daily_limit"
+ ],
+ "fields": [
+  {
+   "default": "0",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  },
+  {
+   "description": "HTTPS address of the voice-agent service",
+   "fieldname": "service_url",
+   "fieldtype": "Data",
+   "label": "Calling Service URL",
+   "mandatory_depends_on": "eval: doc.enabled"
+  },
+  {
+   "description": "Must match VOICE_SERVICE_SECRET on the service",
+   "fieldname": "service_secret",
+   "fieldtype": "Password",
+   "label": "Service Secret",
+   "mandatory_depends_on": "eval: doc.enabled"
+  },
+  {
+   "default": "50",
+   "description": "Most AI calls the whole team can start in a day",
+   "fieldname": "daily_limit",
+   "fieldtype": "Int",
+   "label": "Calls Per Day",
+   "non_negative": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-20 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "FCRM",
+ "name": "CRM AI Calling Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "Sales Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
