@@ -216,9 +216,10 @@ const numberNote = computed(() => {
 })
 
 watch(aiCallTarget, async (target) => {
+  // Keep the content while the closing dialog fades out.
+  if (!target) return
   options.value = null
   loadError.value = startError.value = instructions.value = ''
-  if (!target) return
   try {
     const data = await getAICallOptions(target)
     if (aiCallTarget.value !== target) return
@@ -293,11 +294,17 @@ watch(activeAICall, (active, previous) => {
   receivedAt.value = now.value = Date.now()
   if (active?.name !== previous?.name) ending.value = false
 })
+// Follow the conversation while it runs; show the summary once it is done.
 watch(
-  () => turns.value.map((turn) => turn.text.length).join(),
-  () =>
+  () => [
+    activeAICall.value?.live,
+    turns.value.map((t) => t.text.length).join(),
+  ],
+  ([live]) =>
     nextTick(() =>
-      scroller.value?.scrollTo({ top: scroller.value.scrollHeight }),
+      scroller.value?.scrollTo?.({
+        top: live ? scroller.value.scrollHeight : 0,
+      }),
     ),
 )
 

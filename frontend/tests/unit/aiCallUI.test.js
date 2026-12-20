@@ -145,9 +145,12 @@ describe('AI call panel', () => {
     expect(button('End call').disabled).toBe(false)
 
     const done = { ...CALL, status: 'Completed', live: false, duration: 70 }
+    const scrollTo = vi.fn()
+    host.querySelector('.overflow-y-auto').scrollTo = scrollTo
     mocks.socket.crm_ai_call({ ...done, summary: 'Email taken' })
     await flush()
     expect(host.textContent).toContain('Email taken')
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 })
     expect(button('End call')).toBeUndefined()
   })
 
